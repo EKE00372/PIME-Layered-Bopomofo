@@ -1,0 +1,51 @@
+name: Package release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+concurrency:
+  group: package-release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    runs-on: windows-latest
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.14"
+      - name: Verify both tables
+        run: python -B -X utf8 -m unittest discover -s tests -q
+      - name: Build the two ZIP bundles
+        run: python -B -X utf8 scripts/release.py package
+      - name: Upload both ZIPs to the release draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          GH_PROMPT_DISABLED: "1"
+        run: |
+          tag="$GITHUB_REF_NAME"
+          if state=$(gh release view "$tag" --json isDraft --jq .isDraft 2>/dev/null); then
+            if [[ "$state" != "true" ]]; then
+              echo "Release $tag is already published. Use a new version tag."
+              exit 1
+            fi
+          else
+            gh release create "$tag" --verify-tag --draft \
+              --title "PIME Layered Bopomofo $tag" \
+              --notes "下載需要的方案 ZIP，解壓後雙擊 apply-bpmf.cmd。"
+          fi
+          gh release upload "$tag" --clobber \
+            build/releases/PIME-Layered-Bopomofo-541.zip \
+            build/releases/PIME-Layered-Bopomofo-mcbopomofo.zip

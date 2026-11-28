@@ -1,0 +1,225 @@
+# SPDX-License-Identifier: MIT
+"""Published artifact and download-integrity checks; no installed PIME access."""
+import hashlib
+import io
+import json
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest import mock
+from zipfile import ZipFile
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+sys.path.insert(0, str(ROOT / "scripts"))
+sys.path.insert(0, str(ROOT / "scripts" / "541"))
+import apply_bpmf
+import download_sources
+import prepare_sources
+import release
+import source_updates
+from weighting import DEFAULT_VARIANTS
+
+
+class ReleaseTests(unittest.TestCase):
+    def test_released_tables_and_manifests_agree(self):
+        sources = json.loads((ROOT / "data/sources.json").read_text(encoding="utf-8"))
+        checksums = []
+        for profile in ("541", "mcbopomofo"):
+            with self.subTest(profile=profile):
+                release_path = ROOT / "data" / f"release-{profile}.json"
+                release = json.loads(release_path.read_text(encoding="utf-8"))
+                self.assertEqual(profile, release["profile"])
+                if profile == "541":
+                    self.assertEqual(DEFAULT_VARIANTS[profile], release["weights"])
+                filename = "bpmf-{}.json".format(profile)
+                payload = (ROOT / filename).read_bytes()
+                digest = hashlib.sha256(payload).hexdigest()
+                self.assertEqual(release["table"], {"path": filename, "bytes": len(payload), "sha256": digest})
+                self.assertEqual(release["name"], json.loads(payload)["cname"])
+                self.assertEqual(digest, sources["expected_table_sha256"][profile])
+                checksums.append(digest + "  " + filename)
+        self.assertEqual((ROOT / "data/SHA256SUMS").read_text().splitlines(), checksums)
+
+    def test_released_runtime_tables_are_complete_and_have_no_private_use(self):
+        expected_candidates = None
+        for profile in ("541", "mcbopomofo"):
+            filename = f"bpmf-{profile}.json"
+            with self.subTest(filename=filename):
+                payload = (ROOT / filename).read_bytes()
+                summary = apply_bpmf.validate_table_bytes(payload)
+                metadata = json.loads((ROOT / "data" / f"release-{profile}.json").read_bytes())
+                for key in ("readings", "pairs", "unique_candidates"):
+                    self.assertEqual(summary[key], metadata["summary"][key])
+                table = json.loads(payload)
+                candidates = {key: set(chars) for key, chars in table["chardefs"].items()}
+                if expected_candidates is None:
+                    expected_candidates = candidates
+                else:
+                    self.assertEqual(candidates, expected_candidates)
+                for chars in table["chardefs"].values():
+                    for char in chars:
+                        code = ord(char)
+                        self.assertFalse(0xE000 <= code <= 0xF8FF or 0xF0000 <= code <= 0xFFFFD
+                                         or 0x100000 <= code <= 0x10FFFD)
+
+    def test_release_bundles_select_their_included_table(self):
+        with tempfile.TemporaryDirectory(prefix="pime-package-test-") as directory:
+            output = Path(directory)
+            release.package_releases(output)
+            for profile in ("541", "mcbopomofo"):
+                filename = f"bpmf-{profile}.json"
+                with self.subTest(profile=profile), ZipFile(
+                    output / f"PIME-Layered-Bopomofo-{profile}.zip"
+                ) as bundle:
+                    self.assertIsNone(bundle.testzip())
+                    self.assertEqual(bundle.read(filename), (ROOT / filename).read_bytes())
+                    self.assertIn(
+                        f'default=ROOT / "{filename}"'.encode("ascii"),
+                        bundle.read("apply_bpmf.py"),
+                    )
+                    self.assertIn("scripts/restart_pime.py", bundle.namelist())
+
+
+class Response(io.BytesIO):
+    def __init__(self, payload, status, headers=None):
+        super().__init__(payload)
+        self.status, self.headers = status, headers or {}
+
+
+class SourceUpdateTests(unittest.TestCase):
+    def test_coct_selects_the_newest_official_word_frequency_workbook(self):
+        page = """
+        <a href="/file/files/TBCL華語文詞表2026修訂版.xlsx"></a>
+        <a href="/file/files/通用詞頻表 - 定稿1141208.xlsx"></a>
+        <a href="/file/files/通用詞頻表 - 定稿1150410.ods"></a>
+        <a href="/file/files/通用詞頻表 - 定稿1150410.xlsx"></a>
+        <a href="https://example.invalid/通用詞頻表 - 定稿1160101.xlsx"></a>
+        """
+        with mock.patch.object(source_updates, "get_text", return_value=page):
+            version, url = source_updates.government_download("coct")
+        self.assertEqual(version, "1150410")
+        self.assertTrue(url.startswith("https://coct.naer.edu.tw/file/files/"))
+        self.assertTrue(url.endswith("1150410.xlsx"))
+
+    def test_moe_selects_the_text_database_and_deduplicates_links(self):
+        page = """
+        <a href="download/dict_concised_2014_20260325.zip">下載</a>
+        <a href="download/dict_concised_2014_20260929.zip">下載</a>
+        <a href="download/dict_concised_2014_20260929.zip">下載</a>
+        <a href="download/dict_concised_pic_2014_20270101.zip">圖片</a>
+        """
+        with mock.patch.object(source_updates, "get_text", return_value=page):
+            version, url = source_updates.government_download("moe")
+        self.assertEqual(version, "2014_20260929")
+        self.assertTrue(url.endswith("/respub/download/dict_concised_2014_20260929.zip"))
+
+    def test_pime_ref_pins_all_four_downloads_to_one_commit(self):
+        manifest = json.loads((ROOT / "data/sources.json").read_bytes())
+        revision = "a" * 40
+        with tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory).resolve()
+            with mock.patch.object(source_updates, "get_text", return_value=json.dumps({"sha": revision})):
+                with mock.patch.object(
+                    source_updates, "download_snapshot", return_value={"bytes": 10, "sha256": "b" * 64}
+                ) as download:
+                    source_updates.update_sources(manifest, cache, {"pime": "test-branch"})
+            self.assertEqual(download.call_count, 4)
+        self.assertEqual(manifest["pime_revision"], revision)
+        for entry in manifest["downloads"]:
+            if entry["path"].startswith("pime/"):
+                self.assertIn(f"/EasyIME/PIME/{revision}/", entry["url"])
+                self.assertEqual((entry["bytes"], entry["sha256"]), (10, "b" * 64))
+
+    def test_failed_generation_does_not_publish_downloaded_inputs(self):
+        with tempfile.TemporaryDirectory() as directory:
+            cache = Path(directory).resolve()
+            cached_file = cache / "pime/bpmf.json"
+            cached_file.parent.mkdir()
+            cached_file.write_bytes(b"original input")
+
+            def stage_input(manifest, staging, selections):
+                new_input = staging / "pime/bpmf.json"
+                new_input.parent.mkdir()
+                new_input.write_bytes(b"new input")
+
+            with mock.patch.object(release, "update_sources", side_effect=stage_input):
+                with mock.patch.object(release, "generate_release_files", side_effect=ValueError("invalid source")):
+                    with self.assertRaisesRegex(ValueError, "invalid source"):
+                        release.refresh_releases(cache, False, {"pime": "test-branch"})
+            self.assertEqual(cached_file.read_bytes(), b"original input")
+
+
+class DownloadTests(unittest.TestCase):
+    def setUp(self):
+        directory = tempfile.TemporaryDirectory(prefix="pime-source-unit-")
+        self.addCleanup(directory.cleanup)
+        self.destination = Path(directory.name) / "source.bin"
+
+    def entry(self, payload):
+        return {"bytes": len(payload), "sha256": hashlib.sha256(payload).hexdigest(),
+                "url": "https://example.invalid/fixed-source"}
+
+    def test_verified_full_response_is_published(self):
+        payload = b"original"
+        with mock.patch.object(download_sources, "urlopen", return_value=Response(payload, 200)):
+            download_sources.download(self.entry(payload), self.destination)
+        self.assertEqual(self.destination.read_bytes(), payload)
+
+    def test_download_refreshes_a_cache_for_a_new_pin(self):
+        self.destination.write_bytes(b"old snapshot")
+        payload = b"new snapshot"
+        entry = dict(self.entry(payload), id="test source", path=self.destination.name)
+        with mock.patch.object(download_sources, "urlopen", return_value=Response(payload, 200)):
+            actual = download_sources.ensure_source(entry, self.destination.parent, True)
+        self.assertEqual(actual.read_bytes(), payload)
+
+    def test_multiple_partial_responses_are_assembled_in_order(self):
+        first = b"a" * (1024 * 1024)
+        payload = first + b"last"
+        responses = [Response(first, 206, {"Content-Range": "bytes 0-1048575/1048580"}),
+                     Response(b"last", 206, {"Content-Range": "bytes 1048576-1048579/1048580"})]
+        with mock.patch.object(download_sources, "urlopen", side_effect=responses) as fetch:
+            download_sources.download(self.entry(payload), self.destination)
+        self.assertEqual(self.destination.read_bytes(), payload)
+        self.assertEqual(fetch.call_args_list[1].args[0].headers["Range"],
+                         "bytes=1048576-1048579")
+
+    def test_new_snapshot_reads_size_and_hash_from_ranged_download(self):
+        responses = [
+            Response(b"abc", 206, {"Content-Range": "bytes 0-2/6"}),
+            Response(b"def", 206, {"Content-Range": "bytes 3-5/6"}),
+        ]
+        with mock.patch.object(download_sources, "urlopen", side_effect=responses):
+            metadata = download_sources.download_snapshot(self.entry(b"")["url"], self.destination)
+        self.assertEqual(self.destination.read_bytes(), b"abcdef")
+        self.assertEqual(metadata, {"bytes": 6, "sha256": hashlib.sha256(b"abcdef").hexdigest()})
+
+    def assert_rejected(self, payload, response_factory):
+        self.destination.write_bytes(b"previous snapshot")
+        with mock.patch.object(download_sources, "urlopen", side_effect=lambda *a, **k: response_factory()), \
+                mock.patch.object(download_sources.time, "sleep"):
+            with self.assertRaises(ValueError):
+                download_sources.download(self.entry(payload), self.destination)
+        self.assertEqual(self.destination.read_bytes(), b"previous snapshot")
+        self.assertFalse(self.destination.with_suffix(".bin.download").exists())
+
+    def test_wrong_hash_does_not_replace_previous_snapshot(self):
+        self.assert_rejected(b"right", lambda: Response(b"wrong", 200))
+
+    def test_wrong_range_is_rejected(self):
+        self.assert_rejected(b"four", lambda: Response(b"four", 206, {"Content-Range": "bytes 1-4/4"}))
+
+    def test_truncated_response_is_rejected(self):
+        self.assert_rejected(b"four", lambda: Response(b"fo", 206, {"Content-Range": "bytes 0-3/4"}))
+
+    def test_invalid_counts_are_rejected(self):
+        for text in ("-1", "0.5", "NaN", "Infinity"):
+            with self.subTest(value=text), self.assertRaises(ValueError):
+                prepare_sources.integer_count(text)
+        self.assertEqual(prepare_sources.integer_count("100.0"), 100)
+
+
+if __name__ == "__main__":
+    unittest.main()
