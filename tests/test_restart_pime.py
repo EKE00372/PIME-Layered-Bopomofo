@@ -18,7 +18,7 @@ class LauncherTests(unittest.TestCase):
     def setUp(self):
         self.temporary = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary.cleanup)
-        self.install = Path(self.temporary.name)
+        self.install = Path(self.temporary.name).resolve()
         self.launcher = self.install / "PIMELauncher.exe"
         self.launcher.touch()
         self.api = mock.Mock()
