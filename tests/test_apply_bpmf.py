@@ -34,7 +34,7 @@ class ApplyTransactionTests(unittest.TestCase):
     def setUp(self):
         temporary = tempfile.TemporaryDirectory(prefix="pime-apply-unit-")
         self.addCleanup(temporary.cleanup)
-        self.root = Path(temporary.name)
+        self.root = Path(temporary.name).resolve()
         self.source = self.root / "source.json"
         self.target = self.root / "installed" / "bpmf.json"
         self.target.parent.mkdir()
