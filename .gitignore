@@ -1,0 +1,18 @@
+# Machine-specific input caches and generated build reports.
+/data/cache/
+/build/
+
+# Applying a table always keeps local backups and operation records.
+/backups/
+/switch-logs/
+/active-version.json
+
+# Python and editor files.
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.venv/
+.vscode/
+.idea/
+Thumbs.db
+Desktop.ini
