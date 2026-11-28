@@ -1,0 +1,364 @@
+#!/usr/bin/env python3
+# Workflow specified by the user.
+# Implementation generated with AI assistance from Codex (GPT-6.1).
+# SPDX-License-Identifier: MIT
+"""Back up, apply and reload a PIME Bopomofo table using Python and Win32."""
+
+import argparse
+import ctypes
+from ctypes import wintypes
+from datetime import datetime
+import hashlib
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import uuid
+
+
+ROOT = Path(__file__).resolve().parent
+
+sys.path.insert(0, str(ROOT / "scripts"))
+from restart_pime import restart_and_verify, running_installation
+
+TABLE_RELATIVE = Path("python/cinbase/json/bpmf.json")
+REQUIRED_FIELDS = {
+    "ename", "cname", "selkey", "keynames", "cincount", "chardefs",
+    "privateuse", "dupchardefs",
+}
+
+
+class ApplyError(RuntimeError):
+    """A validation or application error that must be shown to the user."""
+
+
+def sha256_bytes(payload):
+    return hashlib.sha256(payload).hexdigest()
+
+
+def validate_table_bytes(payload):
+    """Validate the complete runtime table before creating any backup or file."""
+    try:
+        table = json.loads(payload.decode("utf-8-sig"))
+    except (UnicodeError, ValueError) as exc:
+        raise ApplyError("碼表不是有效的 UTF-8 JSON：{}".format(exc)) from exc
+    if not isinstance(table, dict) or REQUIRED_FIELDS.difference(table):
+        raise ApplyError("碼表缺少 PIME 所需欄位。")
+    if not all(isinstance(table[name], str) and table[name]
+               for name in ("ename", "cname", "selkey")):
+        raise ApplyError("碼表名稱或選字鍵格式不正確。")
+    keynames, definitions = table["keynames"], table["chardefs"]
+    if not isinstance(keynames, dict) or not keynames or not isinstance(definitions, dict) or not definitions:
+        raise ApplyError("碼表鍵名或候選資料為空。")
+    if not all(isinstance(key, str) and len(key) == 1 and isinstance(value, str)
+               for key, value in keynames.items()):
+        raise ApplyError("碼表鍵名格式不正確。")
+    pairs, characters = 0, set()
+    for key, values in definitions.items():
+        if (not isinstance(key, str) or not 1 <= len(key) <= 4
+                or any(char not in keynames for char in key)):
+            raise ApplyError("碼表包含不支援的注音鍵碼：{!r}".format(key))
+        if not isinstance(values, list) or not values:
+            raise ApplyError("候選清單格式不正確：{!r}".format(key))
+        if any(not isinstance(value, str) or len(value) != 1 for value in values):
+            raise ApplyError("候選必須是單一 Unicode 字元：{!r}".format(key))
+        if len(values) != len(set(values)):
+            raise ApplyError("同一讀音包含重複候選：{!r}".format(key))
+        pairs += len(values)
+        characters.update(values)
+    counts = table["cincount"]
+    if (not isinstance(counts, dict) or counts.get("totalchardefs") != pairs
+            or any(type(value) is not int or value < 0 for value in counts.values())
+            or sum(value for name, value in counts.items() if name != "totalchardefs") != pairs):
+        raise ApplyError("碼表統計與實際候選數不一致，請先重新生成。")
+    for field in ("privateuse", "dupchardefs"):
+        if not isinstance(table[field], dict):
+            raise ApplyError("碼表 {} 欄位格式不正確。".format(field))
+    return {"name": table["cname"], "readings": len(definitions),
+            "pairs": pairs, "unique_candidates": len(characters)}
+
+
+def _write_record(path, record):
+    temporary = None
+    try:
+        with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=str(path.parent),
+                                         prefix="record-", suffix=".tmp", delete=False) as stream:
+            temporary = Path(stream.name)
+            json.dump(record, stream, ensure_ascii=False, indent=2)
+            stream.write("\n")
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(str(temporary), str(path))
+    finally:
+        if temporary is not None and temporary.exists():
+            temporary.unlink()
+
+
+def _compatible_tables(source_payload, target_payload):
+    summary = validate_table_bytes(source_payload)
+    try:
+        old = json.loads(target_payload.decode("utf-8-sig"))
+        new = json.loads(source_payload.decode("utf-8-sig"))
+        if old["keynames"] != new["keynames"] or old["selkey"] != new["selkey"]:
+            raise ApplyError("新舊碼表的注音鍵名或選字鍵不同，停止套用。")
+    except (KeyError, TypeError, ValueError, UnicodeError) as exc:
+        raise ApplyError("目前安裝的碼表格式不相容。") from exc
+    return summary
+
+
+def prepare_operation(source, target, backup_root):
+    """Save an immutable snapshot of the current table, even on repeated applies."""
+    source, target = Path(source).resolve(strict=True), Path(target).resolve(strict=True)
+    payload, before = source.read_bytes(), target.read_bytes()
+    summary = _compatible_tables(payload, before)
+    operation = datetime.now().astimezone().strftime("%Y%m%d-%H%M%S-%f") + "-" + uuid.uuid4().hex[:8]
+    operation_dir = Path(backup_root).resolve() / operation
+    operation_dir.mkdir(parents=True, exist_ok=False)
+    backup = operation_dir / "bpmf.before.json"
+    with backup.open("xb") as stream:
+        stream.write(before)
+        stream.flush()
+        os.fsync(stream.fileno())
+    if sha256_bytes(backup.read_bytes()) != sha256_bytes(before):
+        raise ApplyError("備份核對失敗，未替換碼表。")
+    record = {
+        "created_at": datetime.now().astimezone().isoformat(),
+        "source": str(source), "target": str(target), "backup": str(backup),
+        "source_sha256": sha256_bytes(payload),
+        "target_sha256_before": sha256_bytes(before),
+        "summary": summary, "status": "prepared",
+    }
+    record_path = operation_dir / "apply-record.json"
+    _write_record(record_path, record)
+    return record_path, record
+
+
+def native_replace(target, incoming, native_backup):
+    """Replace one file while retaining its ACL and a same-volume original backup."""
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    replace = kernel.ReplaceFileW
+    replace.argtypes = [wintypes.LPCWSTR, wintypes.LPCWSTR, wintypes.LPCWSTR,
+                        wintypes.DWORD, ctypes.c_void_p, ctypes.c_void_p]
+    replace.restype = wintypes.BOOL
+    if not replace(str(target), str(incoming), str(native_backup), 0, None, None):
+        raise ctypes.WinError(ctypes.get_last_error())
+
+
+def apply_operation(record_path, replace_callback=None):
+    """Revalidate the transaction, stage locally, atomically replace, and verify."""
+    record_path = Path(record_path)
+    record = json.loads(record_path.read_text(encoding="utf-8-sig"))
+    source, target, backup = (Path(record[name]) for name in ("source", "target", "backup"))
+    payload = source.read_bytes()
+    if sha256_bytes(payload) != record["source_sha256"]:
+        raise ApplyError("來源碼表在備份後已改變，停止套用。")
+    validate_table_bytes(payload)
+    original = backup.read_bytes()
+    if sha256_bytes(original) != record["target_sha256_before"]:
+        raise ApplyError("原碼表備份核對失敗，停止套用。")
+    if sha256_bytes(target.read_bytes()) != record["target_sha256_before"]:
+        raise ApplyError("安裝目錄的碼表在備份後已改變，停止覆寫。")
+    incoming = target.with_name(target.name + ".apply-" + record_path.parent.name + ".tmp")
+    native_backup = target.with_name(target.name + ".before-" + record_path.parent.name + ".bak")
+    if incoming.exists() or native_backup.exists():
+        raise ApplyError("本次操作的暫存檔或目錄內備份已存在，停止覆寫。")
+    created = False
+    replace_callback = replace_callback or native_replace
+    try:
+        with incoming.open("xb") as stream:
+            created = True
+            stream.write(payload)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if sha256_bytes(incoming.read_bytes()) != record["source_sha256"]:
+            raise ApplyError("待替換檔核對失敗。")
+        if sha256_bytes(target.read_bytes()) != record["target_sha256_before"]:
+            raise ApplyError("替換前偵測到其他程式改動原碼表，已停止。")
+        try:
+            replace_callback(target, incoming, native_backup)
+        except OSError as exc:
+            current = sha256_bytes(target.read_bytes()) if target.exists() else None
+            if current == record["source_sha256"]:
+                record["native_replace_note"] = str(exc)
+            elif current == record["target_sha256_before"]:
+                raise
+            elif current is None:
+                # Recover the known original if the API moved its directory entry.
+                record["status"] = "restore_required"
+                recovery = target.with_name(target.name + ".recover-" + record_path.parent.name + ".tmp")
+                with recovery.open("xb") as stream:
+                    stream.write(original)
+                    stream.flush()
+                    os.fsync(stream.fileno())
+                os.replace(str(recovery), str(target))
+                if sha256_bytes(target.read_bytes()) != record["target_sha256_before"]:
+                    raise ApplyError("原碼表復原核對失敗，請使用備份手動復原：{}".format(backup))
+                record["recovered_original"] = True
+                record["status"] = "apply_failed"
+                raise
+            else:
+                record["status"] = "restore_required"
+                raise ApplyError("替換失敗且目標內容不明，已保留所有備份：{}".format(backup)) from exc
+        if sha256_bytes(target.read_bytes()) != record["source_sha256"]:
+            raise ApplyError("替換後碼表核對失敗。")
+        record.update(status="applied", applied_at=datetime.now().astimezone().isoformat(),
+                      installed_sha256=record["source_sha256"])
+        if native_backup.exists():
+            if sha256_bytes(native_backup.read_bytes()) != record["target_sha256_before"]:
+                raise ApplyError("碼表已套用，但安裝目錄內的額外備份核對失敗。")
+            record["in_place_backup"] = str(native_backup)
+        record.pop("error", None)
+        _write_record(record_path, record)
+        return record
+    except Exception as exc:
+        if record.get("status") not in ("restore_required", "applied"):
+            record["status"] = "apply_failed"
+        record["error"] = str(exc)
+        _write_record(record_path, record)
+        raise
+    finally:
+        if created and incoming.exists() and record.get("status") != "restore_required":
+            incoming.unlink()
+
+
+def detect_install(explicit=None):
+    """Prefer the running PIME, then its registry entries, then standard folders."""
+    if explicit:
+        candidates = [Path(explicit)]
+    else:
+        import winreg
+        candidates = []
+        try:
+            running = running_installation()
+        except RuntimeError as exc:
+            raise ApplyError(str(exc)) from exc
+        if running is not None:
+            candidates.append(running)
+        for view in (winreg.KEY_WOW64_32KEY, winreg.KEY_WOW64_64KEY):
+            try:
+                with winreg.OpenKey(winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\PIME", 0,
+                                    winreg.KEY_READ | view) as key:
+                    candidates.append(Path(winreg.QueryValueEx(key, "")[0]))
+            except OSError:
+                pass
+        for variable in ("ProgramFiles(x86)", "ProgramFiles"):
+            if os.environ.get(variable):
+                candidates.append(Path(os.environ[variable]) / "PIME")
+    for candidate in candidates:
+        if (candidate / "PIMELauncher.exe").is_file() and (candidate / TABLE_RELATIVE).is_file():
+            return candidate.resolve()
+    raise ApplyError("找不到已安裝的 PIME。可使用 --install-dir 指定安裝目錄。")
+
+
+def elevate_worker(record_path, install_dir):
+    """Elevate only the file replacement; the caller retains its normal user token."""
+    class ShellExecuteInfo(ctypes.Structure):
+        _fields_ = [("cbSize", wintypes.DWORD), ("fMask", wintypes.ULONG),
+                    ("hwnd", wintypes.HWND), ("lpVerb", wintypes.LPCWSTR),
+                    ("lpFile", wintypes.LPCWSTR), ("lpParameters", wintypes.LPCWSTR),
+                    ("lpDirectory", wintypes.LPCWSTR), ("nShow", ctypes.c_int),
+                    ("hInstApp", wintypes.HANDLE), ("lpIDList", ctypes.c_void_p),
+                    ("lpClass", wintypes.LPCWSTR), ("hkeyClass", wintypes.HKEY),
+                    ("dwHotKey", wintypes.DWORD), ("hIcon", wintypes.HANDLE),
+                    ("hProcess", wintypes.HANDLE)]
+    shell = ctypes.WinDLL("shell32", use_last_error=True)
+    kernel = ctypes.WinDLL("kernel32", use_last_error=True)
+    shell.ShellExecuteExW.argtypes = [ctypes.POINTER(ShellExecuteInfo)]
+    shell.ShellExecuteExW.restype = wintypes.BOOL
+    kernel.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    kernel.WaitForSingleObject.restype = wintypes.DWORD
+    kernel.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+    kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+    parameters = subprocess.list2cmdline(["-B", "-X", "utf8", str(Path(__file__).resolve()),
+                                        "--worker", str(record_path), "--install-dir", str(install_dir)])
+    info = ShellExecuteInfo()
+    info.cbSize, info.fMask = ctypes.sizeof(info), 0x40
+    info.lpVerb, info.lpFile, info.lpParameters = "runas", sys.executable, parameters
+    info.lpDirectory, info.nShow = str(ROOT), 0
+    if not shell.ShellExecuteExW(ctypes.byref(info)):
+        code = ctypes.get_last_error()
+        if code == 1223:
+            raise ApplyError("已取消 Windows 管理員授權；原碼表尚未替換，備份已保留。")
+        raise ctypes.WinError(code)
+    try:
+        if kernel.WaitForSingleObject(info.hProcess, 300000) != 0:
+            raise ApplyError("等待管理員替換逾時，請查看本次備份目錄的操作紀錄。")
+        code = wintypes.DWORD()
+        if not kernel.GetExitCodeProcess(info.hProcess, ctypes.byref(code)):
+            raise ctypes.WinError(ctypes.get_last_error())
+        record = json.loads(Path(record_path).read_text(encoding="utf-8-sig"))
+        if code.value != 0 or record.get("status") != "applied":
+            raise ApplyError("管理員替換未成功：{}".format(record.get("error", "未知錯誤")))
+        return record
+    finally:
+        kernel.CloseHandle(info.hProcess)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description="備份並套用注音碼表，然後重新啟動 PIME 後端。")
+    parser.add_argument("--source", type=Path, default=ROOT / "bpmf-541.json")
+    parser.add_argument("--install-dir", type=Path)
+    parser.add_argument("--dry-run", action="store_true", help="只檢查來源與安裝位置，不修改檔案或重啟。")
+    parser.add_argument("--worker", type=Path, help=argparse.SUPPRESS)
+    args = parser.parse_args(argv)
+    if os.name != "nt":
+        raise ApplyError("本工具只能在 Windows 執行。")
+    install_dir = detect_install(args.install_dir)
+    target = (install_dir / TABLE_RELATIVE).resolve(strict=True)
+    if args.worker:
+        record_path = args.worker.resolve(strict=True)
+        record = json.loads(record_path.read_text(encoding="utf-8-sig"))
+        if Path(record["target"]).resolve(strict=True) != target:
+            raise ApplyError("管理員操作的目標與 PIME 碼表位置不符。")
+        apply_operation(record_path)
+        return 0
+    source = args.source.resolve(strict=True)
+    summary = _compatible_tables(source.read_bytes(), target.read_bytes())
+    print("PIME：{}".format(install_dir), flush=True)
+    print("碼表：{}（{} 組讀音，{} 個碼字配對）".format(source, summary["readings"], summary["pairs"]), flush=True)
+    if args.dry_run:
+        print("檢查通過。未建立備份、未替換檔案、未重啟 PIME。", flush=True)
+        return 0
+    record_path, record = prepare_operation(source, target, ROOT / "backups")
+    print("原碼表已備份：{}".format(record["backup"]), flush=True)
+    try:
+        try:
+            record = apply_operation(record_path)
+        except OSError as exc:
+            if not isinstance(exc, PermissionError) and getattr(exc, "winerror", None) != 5:
+                raise
+            print("替換 Program Files 需要管理員權限，請允許 Windows 的 UAC 提示。", flush=True)
+            record = elevate_worker(record_path, install_dir)
+        if sha256_bytes(target.read_bytes()) != record["source_sha256"]:
+            raise ApplyError("管理員操作後碼表雜湊不符。")
+        print("碼表已套用並通過 SHA-256 核對。正在重新載入 PIME…", flush=True)
+        record["restart"] = restart_and_verify(install_dir, record["summary"]["pairs"])
+        if sha256_bytes(target.read_bytes()) != record["source_sha256"]:
+            raise ApplyError("重啟期間碼表已改變，請重新套用。")
+        record.update(status="completed", completed_at=datetime.now().astimezone().isoformat())
+        _write_record(record_path, record)
+        print("完成。碼表已套用，PIME 已重啟，ㄅ半注音後台已就緒。", flush=True)
+        print("備份及操作紀錄：{}".format(record_path.parent), flush=True)
+        return 0
+    except Exception as exc:
+        current = json.loads(record_path.read_text(encoding="utf-8-sig"))
+        if current.get("status") == "applied":
+            current["status"] = "applied_restart_failed"
+            print("碼表已套用，但 PIME 重新載入未確認成功。備份已保留。", file=sys.stderr)
+        current["error"] = str(exc)
+        _write_record(record_path, current)
+        print("操作紀錄：{}".format(record_path), file=sys.stderr)
+        raise
+
+
+if __name__ == "__main__":
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        sys.stderr.reconfigure(encoding="utf-8", errors="replace")
+    try:
+        sys.exit(main())
+    except Exception as exc:
+        print("失敗：{}".format(exc), file=sys.stderr, flush=True)
+        sys.exit(1)
