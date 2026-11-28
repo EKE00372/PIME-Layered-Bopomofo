@@ -1,0 +1,21 @@
+{
+  "name": "小麥注音排序方案",
+  "policy": {
+    "ordering": "reading_score_descending",
+    "score_source": "mcbopomofo_web",
+    "tie_breaker": "original_order",
+    "unscored_candidates": "after_scored"
+  },
+  "profile": "mcbopomofo",
+  "schema_version": 1,
+  "summary": {
+    "pairs": 93889,
+    "readings": 1515,
+    "unique_candidates": 75062
+  },
+  "table": {
+    "bytes": 633310,
+    "path": "bpmf-mcbopomofo.json",
+    "sha256": "c3e17d695a6304f3b712cc42484609eaaa2ecade98f27ee1cee0e8604b382219"
+  }
+}

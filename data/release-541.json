@@ -1,0 +1,65 @@
+{
+  "name": "541權重排序方案",
+  "policy": {
+    "cross_source_swaps": false,
+    "eligibility_applies_to": "Pool membership; not each final movement.",
+    "exclude_frozen_both_endpoints": true,
+    "maximum_distance": null,
+    "maximum_swaps_per_reading": null,
+    "minimum_page_gain": 1,
+    "minimum_promoted_lower_ppm": 1,
+    "ordering": "reading_lower_descending_stable_original",
+    "ordinary_minimum_frequency_ratio": 2,
+    "page_size": 9,
+    "participant_scope": "Union of all qualifying original inversion endpoints in one source segment.",
+    "priority_window_limit": null,
+    "require_coct_direction_agreement": true,
+    "require_verified_compound_for_promotion": true,
+    "single_pass_disjoint_positions": false
+  },
+  "profile": "541",
+  "projection_metadata": {
+    "news": {
+      "observed_characters": 6660,
+      "projected_character_tokens": 361329012,
+      "retained_word_tokens": 219969786
+    },
+    "spoken": {
+      "observed_characters": 5568,
+      "projected_character_tokens": 31682231,
+      "retained_word_tokens": 21028520
+    },
+    "written": {
+      "observed_characters": 6661,
+      "projected_character_tokens": 376998323,
+      "retained_word_tokens": 245589665
+    }
+  },
+  "schema_version": 1,
+  "summary": {
+    "changed_positions_from_original": 432,
+    "changed_readings_from_original": 92,
+    "pairs": 93889,
+    "participating_candidates": 477,
+    "qualifying_pairs": 499,
+    "readings": 1515,
+    "source_changed_positions": {
+      "terry": 2,
+      "traditional": 430
+    },
+    "traditional_first18_preserved_percent": 97.34201247626797,
+    "traditional_first18_slots": 11061,
+    "unchanged_traditional_first18_slots": 10767,
+    "unique_candidates": 75062
+  },
+  "table": {
+    "bytes": 633299,
+    "path": "bpmf-541.json",
+    "sha256": "86a2eacaebea93b331e7a154c8c8866893bbca3225b8a1359fc2981eab81ac09"
+  },
+  "weights": {
+    "news": 0.1,
+    "spoken": 0.4,
+    "written": 0.5
+  }
+}

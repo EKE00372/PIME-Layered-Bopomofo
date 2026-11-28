@@ -1,0 +1,142 @@
+{
+  "downloads": [
+    {
+      "bytes": 96324,
+      "id": "bpmf.json",
+      "path": "pime/bpmf.json",
+      "sha256": "839f4d5d69677d4e996949ad91c6613ac091729006f12eb20c4622cb3372b17d",
+      "url": "https://raw.githubusercontent.com/EasyIME/PIME/1911328aac38cc117961a1945fa578316a77f4ff/python/cinbase/json/bpmf.json"
+    },
+    {
+      "bytes": 590920,
+      "id": "thphonetic.json",
+      "path": "pime/thphonetic.json",
+      "sha256": "1e1fcee5ebcc5276102c3e5517876da4e59aaf94dbc4bb363e1337f0f5c07951",
+      "url": "https://raw.githubusercontent.com/EasyIME/PIME/1911328aac38cc117961a1945fa578316a77f4ff/python/cinbase/json/thphonetic.json"
+    },
+    {
+      "bytes": 941905,
+      "id": "CnsPhonetic.json",
+      "path": "pime/CnsPhonetic.json",
+      "sha256": "ec0827bcc2d8105900041107d180c3184cb1c2785fed2f15ec75d6e15db57c24",
+      "url": "https://raw.githubusercontent.com/EasyIME/PIME/1911328aac38cc117961a1945fa578316a77f4ff/python/cinbase/json/CnsPhonetic.json"
+    },
+    {
+      "bytes": 21540,
+      "id": "cintojson.py",
+      "path": "pime/cintojson.py",
+      "sha256": "050b18e9ab089ee3e04893c93b0204d5fbd3ec8514cc512edcb23099b5026867",
+      "url": "https://raw.githubusercontent.com/EasyIME/PIME/1911328aac38cc117961a1945fa578316a77f4ff/python/cinbase/tools/cintojson.py"
+    },
+    {
+      "bytes": 17303267,
+      "id": "coct-general-wordfreq-1141208.xlsx",
+      "path": "raw/coct-general-wordfreq-1141208.xlsx",
+      "sha256": "bfd3b73938e115ae39a44c5e11c97135c09939cf598157cb2fe0b33c4302de75",
+      "source": "coct",
+      "url": "https://coct.naer.edu.tw/file/files/%E9%80%9A%E7%94%A8%E8%A9%9E%E9%A0%BB%E8%A1%A8%20-%20%E5%AE%9A%E7%A8%BF1141208.xlsx"
+    },
+    {
+      "bytes": 6940153,
+      "id": "dict_concised_2014_20260929.zip",
+      "path": "raw/dict_concised_2014_20260929.zip",
+      "sha256": "5bab99dac44ad7a6ccdcf481e770e8aca05ede7445c4cc25b8199e0e5df64cf2",
+      "source": "moe",
+      "url": "https://language.moe.gov.tw/001/Upload/Files/site_content/M0001/respub/download/dict_concised_2014_20260929.zip"
+    },
+    {
+      "bytes": 3965221,
+      "id": "McBopomofoWeb WebData.ts",
+      "path": "raw/mcbopomofo-web/upstream/WebData.ts",
+      "sha256": "e748b33ae6be282ac19ef4ed08cd123adbfe9d1ef3d5445589e7802c05db2c67",
+      "source": "mcbopomofo_web",
+      "url": "https://raw.githubusercontent.com/openvanilla/McBopomofoWeb/271e4e9921a1fa95e44c29dbb49a0dfca8ee255d/src/McBopomofo/WebData.ts"
+    }
+  ],
+  "expected_table_sha256": {
+    "433": "70b1fa36b82cfbfa8071c9c999269759b47b10d46693c4ddf63c5b7c5f3b21e9",
+    "442": "37dfa8ca57d36a8cd3fe9acf91c05f5882ae4d4ccbc61383e174340bfa68f874",
+    "532": "8b9d4732b2c5510aa8cd82761fd3fbc2e6498c8ba9093a4f510ac673e95d7bba",
+    "541": "86a2eacaebea93b331e7a154c8c8866893bbca3225b8a1359fc2981eab81ac09",
+    "550": "c104291136b24040a0327ab562495e22e06a1960bb4a94e3b5923a40ee4236e7",
+    "mcbopomofo": "c3e17d695a6304f3b712cc42484609eaaa2ecade98f27ee1cee0e8604b382219"
+  },
+  "historical_files": [
+    {
+      "bytes": 4079644,
+      "path": "raw/naer112-appendix1-charfreq.xlsx",
+      "sha256": "defbdea664d06456f7ffc7012b006fd28935e8f02a5673b0665e98aa6b6dcf24",
+      "source": "naer112",
+      "url": "https://teric.naer.edu.tw/wSite/DoDownload?xmlId=2068770&fileName=1761555949158&format=xlsx"
+    },
+    {
+      "bytes": 3965223,
+      "local_line_endings": "CRLF",
+      "path": "raw/mcbopomofo-web/WebData.ts",
+      "sha256": "926352fd783959745f91f94c15425a562f3f648517bea0fcb373861ecf65b27f",
+      "source": "mcbopomofo_web",
+      "url": "https://raw.githubusercontent.com/openvanilla/McBopomofoWeb/271e4e9921a1fa95e44c29dbb49a0dfca8ee255d/src/McBopomofo/WebData.ts"
+    },
+    {
+      "bytes": 1091,
+      "path": "raw/mcbopomofo-web/LICENSE.txt",
+      "sha256": "f7535859a29614f35c3f2f8a59ada4615fc5c43b29fe6972334b082e5c33aced",
+      "source": "mcbopomofo_web",
+      "url": "https://raw.githubusercontent.com/openvanilla/McBopomofoWeb/271e4e9921a1fa95e44c29dbb49a0dfca8ee255d/LICENSE.txt"
+    },
+    {
+      "bytes": 5205856,
+      "path": "prepared/naer112-charfreq.normalized.json",
+      "sha256": "7c6a0f3cd04f4ec7a2652c47ad9c81ee57f262725f061a5b5509d22579b32ede",
+      "source": "naer112"
+    },
+    {
+      "bytes": 47460323,
+      "path": "prepared/coct-general-wordfreq-1141208.normalized.json",
+      "sha256": "bc508740a46263589a196c804446e9cf150b233a25d4c99bc917dd94677fb3b6",
+      "source": "coct"
+    }
+  ],
+  "moe_workbook_sha256": "af2e9ba3655799080e0f7214646bde11ca5cc5e16226bca1e9a461285e05eec6",
+  "pime_revision": "1911328aac38cc117961a1945fa578316a77f4ff",
+  "prepared_sha256": {
+    "character-reading-records.json": "ae1e520b77932b90663ba81b75b5fd3b931fdd0fba09166c8045eed788e81bf1",
+    "coct-word-counts.json": "2ff69262c6fe1568758def80b39f7249f4deb4820cb85504532ce241fc998cba",
+    "word-readings-all.json": "96423a146cf63b5c3b5c2c35e3a3d43cfb7c03151441659cf130f5c5137356de",
+    "word-unique-readings.json": "d8e513d876eade9119bed9cc18552fed87dad5d260f5680324547a617d9c3d31"
+  },
+  "schema_version": 1,
+  "sources": {
+    "coct": {
+      "license": "CC BY（官方頁面標示）",
+      "name": "國家教育研究院《通用詞頻表》定稿1141208",
+      "notice": "https://coct.naer.edu.tw/page.jsp?ID=41"
+    },
+    "mcbopomofo_web": {
+      "license": "MIT",
+      "license_path": "raw/mcbopomofo-web/LICENSE.txt",
+      "name": "McBopomofoWeb（小麥注音）",
+      "revision": "271e4e9921a1fa95e44c29dbb49a0dfca8ee255d",
+      "url": "https://github.com/openvanilla/McBopomofoWeb/tree/271e4e9921a1fa95e44c29dbb49a0dfca8ee255d"
+    },
+    "moe": {
+      "license": "CC BY-ND 3.0 TW",
+      "name": "教育部《國語辭典簡編本》2014_20260929",
+      "notice": "https://language.moe.gov.tw/001/Upload/Files/site_content/M0001/respub/index.html"
+    },
+    "naer112": {
+      "appendix": "附錄1〈民國112年語料字頻表〉",
+      "authors": [
+        "吳鑑城",
+        "林韋均"
+      ],
+      "name": "國家教育研究院《解讀媒體字詞：新聞與社群媒體用語調查（112年）》",
+      "notice": "https://teric.naer.edu.tw/wSite/ct?ctNode=645&mp=teric_b&xItem=2068770",
+      "published": "2025-10"
+    },
+    "pime": {
+      "name": "EasyIME/PIME",
+      "url": "https://github.com/EasyIME/PIME/tree/1911328aac38cc117961a1945fa578316a77f4ff"
+    }
+  }
+}
