@@ -2,6 +2,11 @@
 /data/cache/
 /build/
 
+# Local instructions, development notes and archives.
+/AGENTS.md
+/docs/開發文檔.md
+/.self/
+
 # Applying a table always keeps local backups and operation records.
 /backups/
 /switch-logs/
