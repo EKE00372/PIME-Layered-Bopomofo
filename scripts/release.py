@@ -277,11 +277,11 @@ def main(argv=None):
     commands = parser.add_subparsers(dest="command", required=True)
     refresh = commands.add_parser("refresh", help="Regenerate tables and release records from pinned sources.")
     refresh.add_argument("--cache-dir", type=Path, default=ROOT / "data/cache")
-    refresh.add_argument("--download", action="store_true", help="Fetch missing or outdated pinned inputs.")
-    refresh.add_argument("--update-coct", nargs="?", const="", metavar="URL",
-                         help="Use the latest official COCT word-frequency workbook or the given official URL.")
-    refresh.add_argument("--update-moe", nargs="?", const="", metavar="URL",
-                         help="Use the latest official MOE dictionary workbook or the given official URL.")
+    refresh.add_argument("--download", action="store_true", help="Fetch missing or mismatched pinned inputs.")
+    refresh.add_argument("--update-coct", metavar="VERSION_OR_URL",
+                         help="Download a specific COCT workbook by version (e.g. 1141208) or official XLSX URL.")
+    refresh.add_argument("--update-moe", metavar="VERSION_OR_URL",
+                         help="Download a specific MOE dictionary by version (e.g. 2014_20260929) or official ZIP URL.")
     refresh.add_argument("--pime-ref", metavar="REF", help="Update PIME sources from a branch, tag or commit.")
     refresh.add_argument("--mcbopomofo-ref", metavar="REF",
                          help="Update the McBopomofoWeb language model from a branch, tag or commit.")

@@ -8,6 +8,7 @@ import sys
 import tempfile
 import unittest
 from unittest import mock
+from urllib.parse import quote
 from zipfile import ZipFile
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -89,31 +90,63 @@ class Response(io.BytesIO):
 
 
 class SourceUpdateTests(unittest.TestCase):
-    def test_coct_selects_the_newest_official_word_frequency_workbook(self):
-        page = """
-        <a href="/file/files/TBCL華語文詞表2026修訂版.xlsx"></a>
-        <a href="/file/files/通用詞頻表 - 定稿1141208.xlsx"></a>
-        <a href="/file/files/通用詞頻表 - 定稿1150410.ods"></a>
-        <a href="/file/files/通用詞頻表 - 定稿1150410.xlsx"></a>
-        <a href="https://example.invalid/通用詞頻表 - 定稿1160101.xlsx"></a>
-        """
-        with mock.patch.object(source_updates, "get_text", return_value=page):
-            version, url = source_updates.government_download("coct")
-        self.assertEqual(version, "1150410")
-        self.assertTrue(url.startswith("https://coct.naer.edu.tw/file/files/"))
-        self.assertTrue(url.endswith("1150410.xlsx"))
+    MOE_DIR = "https://language.moe.gov.tw/001/Upload/Files/site_content/M0001/respub/download/"
 
-    def test_moe_selects_the_text_database_and_deduplicates_links(self):
-        page = """
-        <a href="download/dict_concised_2014_20260325.zip">下載</a>
-        <a href="download/dict_concised_2014_20260929.zip">下載</a>
-        <a href="download/dict_concised_2014_20260929.zip">下載</a>
-        <a href="download/dict_concised_pic_2014_20270101.zip">圖片</a>
-        """
-        with mock.patch.object(source_updates, "get_text", return_value=page):
-            version, url = source_updates.government_download("moe")
-        self.assertEqual(version, "2014_20260929")
-        self.assertTrue(url.endswith("/respub/download/dict_concised_2014_20260929.zip"))
+    def test_manual_versions_and_official_urls_need_no_page_lookup(self):
+        cases = [
+            ("coct", "1141208", "https://coct.naer.edu.tw/file/files/通用詞頻表 - 定稿1141208.xlsx"),
+            ("moe", "2014_20260929", self.MOE_DIR + "dict_concised_2014_20260929.zip"),
+        ]
+        with mock.patch.object(source_updates, "urlopen", side_effect=AssertionError("unexpected lookup")):
+            for source, version, url in cases:
+                encoded = quote(url, safe=":/")
+                for selection in (version, url, encoded):
+                    with self.subTest(source=source, selection=selection):
+                        self.assertEqual(source_updates.government_download(source, selection), (version, encoded))
+
+    def test_rejects_missing_version_unofficial_urls_and_wrong_files(self):
+        cases = [
+            ("coct", ""), ("coct", "latest"), ("moe", "2014_2026"),
+            ("coct", "/file/files/通用詞頻表 - 定稿1141208.xlsx"),
+            ("coct", "https://example.invalid/通用詞頻表 - 定稿1141208.xlsx"),
+            ("coct", "https://coct.naer.edu.tw/file/files/通用詞頻表 - 定稿111411208.xlsx"),
+            ("moe", "http://language.moe.gov.tw/dict_concised_2014_20260929.zip"),
+            ("moe", self.MOE_DIR + "dict_concised_pic_2014_20260929.zip"),
+        ]
+        with mock.patch.object(source_updates, "urlopen", side_effect=AssertionError("unexpected lookup")):
+            for source, selection in cases:
+                with self.subTest(selection=selection), self.assertRaises(ValueError):
+                    source_updates.government_download(source, selection)
+
+    def test_refresh_requires_a_value_for_each_update_and_otherwise_uses_pins(self):
+        with mock.patch.object(release, "refresh_releases") as refresh, mock.patch("sys.stderr", io.StringIO()):
+            for flag in ("--update-coct", "--update-moe"):
+                with self.subTest(flag=flag):
+                    with self.assertRaises(SystemExit) as error:
+                        release.main(["refresh", "--download", flag])
+                    self.assertEqual(error.exception.code, 2)
+            refresh.assert_not_called()
+            release.main(["refresh", "--download"])
+            refresh.assert_called_once_with(mock.ANY, True, {})
+
+    def test_explicit_version_updates_only_selected_source_and_its_checksum(self):
+        raw = (ROOT / "data/sources.json").read_bytes()
+        manifest, before = json.loads(raw), json.loads(raw)
+        url = self.MOE_DIR + "dict_concised_2014_20260325.zip"
+        metadata = {"bytes": 123, "sha256": "c" * 64}
+        with tempfile.TemporaryDirectory() as directory, mock.patch.object(
+            source_updates, "download_snapshot", return_value=metadata
+        ) as download:
+            cache = Path(directory).resolve()
+            source_updates.update_sources(manifest, cache, {"moe": "2014_20260325"})
+            entry = next(item for item in manifest["downloads"] if item.get("source") == "moe")
+            download.assert_called_once_with(url, cache / "raw/dict_concised_2014_20260325.zip")
+        self.assertEqual((entry["url"], entry["bytes"], entry["sha256"]), (url, 123, "c" * 64))
+        self.assertEqual(manifest["sources"]["moe"]["version"], "2014_20260325")
+        for snapshot in (manifest, before):
+            snapshot["sources"].pop("moe")
+            snapshot["downloads"] = [e for e in snapshot["downloads"] if e.get("source") != "moe"]
+        self.assertEqual(manifest, before)
 
     def test_pime_ref_pins_all_four_downloads_to_one_commit(self):
         manifest = json.loads((ROOT / "data/sources.json").read_bytes())

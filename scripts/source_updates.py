@@ -1,23 +1,19 @@
 # SPDX-License-Identifier: MIT
 """Resolve source versions and download new inputs into a staging cache."""
 
-from html.parser import HTMLParser
 import json
 from pathlib import PurePosixPath
 import re
-from urllib.parse import quote, unquote, urljoin, urlsplit, urlunsplit
+from urllib.parse import quote, unquote, urlsplit, urlunsplit
 from urllib.request import Request, urlopen
 
 from download_sources import download_snapshot
 
-COCT_PAGE = "https://coct.naer.edu.tw/page.jsp?ID=41"
-MOE_PAGE = (
-    "https://language.moe.gov.tw/001/Upload/Files/site_content/M0001/"
-    "respub/dict_concised_download.html"
-)
 GOVERNMENT_FILES = {
-    "coct": (COCT_PAGE, re.compile(r"通用詞頻表.*?(\d{7,8})\.xlsx", re.IGNORECASE)),
-    "moe": (MOE_PAGE, re.compile(r"dict_concised_(\d{4}_\d{8})\.zip", re.IGNORECASE)),
+    "coct": ("https://coct.naer.edu.tw/file/files/通用詞頻表 - 定稿{}.xlsx",
+             r"[0-9]{7,8}", r"通用詞頻表.*?(?<![0-9])([0-9]{7,8})\.xlsx"),
+    "moe": ("https://language.moe.gov.tw/001/Upload/Files/site_content/M0001/respub/download/"
+            "dict_concised_{}.zip", r"[0-9]{4}_[0-9]{8}", r"dict_concised_([0-9]{4}_[0-9]{8})\.zip"),
 }
 PIME_FILES = {
     "pime/bpmf.json": "python/cinbase/json/bpmf.json",
@@ -28,18 +24,6 @@ PIME_FILES = {
 GITHUB_REPOS = {"pime": "EasyIME/PIME", "mcbopomofo_web": "openvanilla/McBopomofoWeb"}
 
 
-class DownloadLinks(HTMLParser):
-    def __init__(self):
-        super().__init__()
-        self.links = []
-
-    def handle_starttag(self, tag, attributes):
-        if tag == "a":
-            href = dict(attributes).get("href")
-            if href:
-                self.links.append(href)
-
-
 def get_text(url, accept):
     request = Request(url, headers={
         "User-Agent": "PIME-Layered-Bopomofo/1.0 source-fetcher", "Accept": accept,
@@ -48,41 +32,23 @@ def get_text(url, accept):
         return response.read().decode(response.headers.get_content_charset() or "utf-8")
 
 
-def version_date(version):
-    if len(version) == 7:
-        return int(version) + 19110000
-    return int(version.split("_")[-1])
-
-
-def government_download(source, supplied_url=""):
-    page, pattern = GOVERNMENT_FILES[source]
-    if supplied_url:
-        links = [supplied_url]
-    else:
-        parser = DownloadLinks()
-        parser.feed(get_text(page, "text/html"))
-        links = parser.links
-    candidates = set()
-    for link in links:
-        parts = urlsplit(urljoin(page, link))
-        if parts.scheme != "https" or parts.netloc.lower() != urlsplit(page).netloc:
-            continue
-        filename = PurePosixPath(unquote(parts.path)).name
-        match = pattern.fullmatch(filename)
-        if match:
-            url = urlunsplit((parts.scheme, parts.netloc, quote(parts.path, safe="/%"),
-                              quote(parts.query, safe="=&%+"), ""))
-            candidates.add((match[1], url))
-    if not candidates:
-        raise ValueError(f"Could not identify the {source} download on {supplied_url or page}.")
-    latest_date = max(version_date(version) for version, _ in candidates)
-    latest = [item for item in candidates if version_date(item[0]) == latest_date]
-    if len(latest) != 1:
-        raise ValueError(f"Several {source} downloads have the same version. Specify the download URL.")
-    return latest[0]
+def government_download(source, selection):
+    """Resolve exactly the requested version or direct URL without browsing a listing."""
+    template, version_pattern, filename_pattern = GOVERNMENT_FILES[source]
+    selection = selection.strip()
+    url = template.format(selection) if re.fullmatch(version_pattern, selection) else selection
+    parts = urlsplit(url)
+    filename = PurePosixPath(unquote(parts.path)).name
+    match = re.fullmatch(filename_pattern, filename, re.IGNORECASE)
+    if parts.scheme != "https" or parts.netloc.lower() != urlsplit(template).netloc or not match:
+        raise ValueError(f"--update-{source} 請指定版本號或含版本號的官方 HTTPS 檔案下載網址。")
+    return match[1], urlunsplit((parts.scheme, parts.netloc, quote(parts.path, safe="/%"),
+                                 quote(parts.query, safe="=&%+"), ""))
 
 
 def resolve_commit(repo, ref):
+    if not ref.strip():
+        raise ValueError(f"{repo} 請指定分支、標籤或提交。")
     if re.fullmatch(r"[0-9a-fA-F]{40}", ref):
         return ref.lower()
     url = f"https://api.github.com/repos/{repo}/commits/{quote(ref, safe='')}"
@@ -100,12 +66,13 @@ def capture_entry(entry, cache, url):
     entry.update(url=url, **download_snapshot(url, destination))
 
 
-def update_government_source(manifest, cache, source, supplied_url):
-    version, url = government_download(source, supplied_url)
+def update_government_source(manifest, cache, source, selection):
+    version, url = government_download(source, selection)
     entry = next(item for item in manifest["downloads"] if item.get("source") == source)
     if source == "coct":
         filename = f"coct-general-wordfreq-{version}.xlsx"
-        name = f"國家教育研究院《通用詞頻表》{version}"
+        label = "定稿" if "定稿" in unquote(urlsplit(url).path) else ""
+        name = f"國家教育研究院《通用詞頻表》{label}{version}"
     else:
         filename = f"dict_concised_{version}.zip"
         name = f"教育部《國語辭典簡編本》{version}"

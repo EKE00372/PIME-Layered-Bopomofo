@@ -53,20 +53,19 @@ apply-bpmf.cmd --source bpmf-mcbopomofo.json
 
 ## 自行生成新版碼表
 
-1. **更新來源並生成。** 在專案根目錄開啟 cmd。下列指令會從官方頁面查找國教院詞頻表與教育部讀音資料，下載後計算檔案大小和 SHA-256，再生成兩份碼表。
+1. **選定版本並生成。** 在專案根目錄開啟 cmd。只更新指定的來源，其餘沿用 [data/sources.json](data/sources.json) 的版本。以下以目前收錄的版本為例，請把版本號換成要採用的版本。
 
    ```cmd
-   python scripts\release.py refresh --download --update-coct --update-moe
+   python scripts\release.py refresh --download --update-coct 1141208 --update-moe 2014_20260929
    ```
 
-   - 更新單一來源時，指定 `--update-coct` 或 `--update-moe`。選項後可加上官方下載網址，用來指定版本。
-   - **更換上游來源版本（選用）。** 生成預設沿用來源清單中的 PIME 原表與小麥注音分數。要更換這些資料的版本，可分別使用 `--pime-ref` 或 `--mcbopomofo-ref`，後接 GitHub 分支、標籤或提交。PIME 的三份原表與 `cintojson.py` 會取自同一個提交。
+   - `--update-coct` 後接國教院詞頻表版本號或官方 XLSX 下載網址。`--update-moe` 後接教育部辭典版本號或官方 ZIP 下載網址。網址請加雙引號。只更新一項時，省略另一項及其值。
+   - `--pime-ref` 和 `--mcbopomofo-ref` 分別指定 PIME 原表和小麥注音模型的 GitHub 標籤、提交或分支。腳本會固定到該次解析出的提交。
+   - 只想重建目前版本時，執行 `python scripts\release.py refresh --download`。`--download` 會依清單補齊或修復快取，不會搜尋新版。
 
 2. **確認成品。** 指令成功結束後，根目錄的 `bpmf-541.json` 與 `bpmf-mcbopomofo.json` 會更新。下載網址、大小與校驗碼會同步寫入來源清單，發布資訊及 `data/SHA256SUMS` 也會更新。[來源清單](data/sources.json)
 
 若教育部辭典欄位有變或有效讀音、小麥分數的配對數大幅下降，腳本會停止更新，保留兩份舊碼表與發布資訊。請依錯誤訊息核對來源版本和欄位格式。
-
-要使用清單內的版本重新生成，執行 `python scripts\release.py refresh --download`。
 
 要重新生成並核對目前固定版本的成品，可參照[固定來源與重現](docs/SOURCES.md#固定來源與重現)。
 

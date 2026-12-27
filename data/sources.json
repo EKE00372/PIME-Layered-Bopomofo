@@ -110,7 +110,8 @@
     "coct": {
       "license": "CC BY（官方頁面標示）",
       "name": "國家教育研究院《通用詞頻表》定稿1141208",
-      "notice": "https://coct.naer.edu.tw/page.jsp?ID=41"
+      "notice": "https://coct.naer.edu.tw/page.jsp?ID=41",
+      "version": "1141208"
     },
     "mcbopomofo_web": {
       "license": "MIT",
@@ -122,7 +123,8 @@
     "moe": {
       "license": "CC BY-ND 3.0 TW",
       "name": "教育部《國語辭典簡編本》2014_20260929",
-      "notice": "https://language.moe.gov.tw/001/Upload/Files/site_content/M0001/respub/index.html"
+      "notice": "https://language.moe.gov.tw/001/Upload/Files/site_content/M0001/respub/index.html",
+      "version": "2014_20260929"
     },
     "naer112": {
       "appendix": "附錄1〈民國112年語料字頻表〉",
