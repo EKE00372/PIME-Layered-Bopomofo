@@ -24,6 +24,10 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from restart_pime import restart_and_verify, running_installation
 
 TABLE_RELATIVE = Path("python/cinbase/json/bpmf.json")
+CONFIG_RELATIVE = Path("PIME/chephonetic/config.json")
+CONFIG_DEFAULT = Path("python/input_methods/chephonetic/config/config.json")
+PHONETIC_SETTINGS = {"selCinType": 2, "sortByPhrase": False, "showPhrase": False}
+_NO_SNAPSHOT = object()
 REQUIRED_FIELDS = {
     "ename", "cname", "selkey", "keynames", "cincount", "chardefs",
     "privateuse", "dupchardefs",
@@ -80,20 +84,99 @@ def validate_table_bytes(payload):
             "pairs": pairs, "unique_candidates": len(characters)}
 
 
-def _write_record(path, record):
+def _read_optional(path):
+    try:
+        return path.read_bytes()
+    except FileNotFoundError:
+        return None
+
+
+def _write_json(path, data, *, config_before=_NO_SNAPSHOT):
+    # The backend opens config.json with the Windows default encoding.
+    is_config = config_before is not _NO_SNAPSHOT
     temporary = None
     try:
         with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=str(path.parent),
-                                         prefix="record-", suffix=".tmp", delete=False) as stream:
+                                         prefix=path.stem + "-", suffix=".tmp", delete=False) as stream:
             temporary = Path(stream.name)
-            json.dump(record, stream, ensure_ascii=False, indent=2)
+            json.dump(data, stream, ensure_ascii=is_config, indent=4 if is_config else 2)
             stream.write("\n")
             stream.flush()
             os.fsync(stream.fileno())
+        if is_config and _read_optional(path) != config_before:
+            raise ApplyError("ㄅ半注音設定已被其他程式修改，請關閉設定視窗後重試。")
         os.replace(str(temporary), str(path))
     finally:
         if temporary is not None and temporary.exists():
             temporary.unlink()
+
+
+def _parse_config(payload):
+    try:
+        data = json.loads(payload.decode("utf-8-sig"))
+    except (UnicodeError, ValueError) as exc:
+        raise ApplyError("無法讀取 ㄅ半注音設定，請檢查 config.json。") from exc
+    if not isinstance(data, dict):
+        raise ApplyError("ㄅ半注音的 config.json 格式不正確。")
+    return data
+
+
+def _settings_match(data):
+    return all(type(data.get(key)) is type(value) and data[key] == value
+               for key, value in PHONETIC_SETTINGS.items())
+
+
+class PhoneticSettings:
+    """Plan personal settings in the invoking user's process, never in the UAC worker."""
+
+    def __init__(self, install_dir):
+        self.current = Path(os.environ["APPDATA"]) / CONFIG_RELATIVE
+        self.path = self.current
+        self.before = _read_optional(self.path)
+        if not self.before:
+            # PIME migrates the entire legacy folder on first load. Creating a
+            # new APPDATA config prematurely would skip the user's dictionaries.
+            legacy = Path.home() / CONFIG_RELATIVE
+            previous = _read_optional(legacy)
+            if previous:
+                self.path, self.before = legacy, previous
+        # 1.3 uses the shipped file only when there is no personal file.
+        self.data = _parse_config(self.before or (install_dir / CONFIG_DEFAULT).read_bytes())
+        self.changed = (not self.before or self.before.startswith(b"\xef\xbb\xbf")
+                        or not _settings_match(self.data))
+        self.data.update(PHONETIC_SETTINGS)
+
+    def backup(self, directory):
+        info = {"path": str(self.path), "before_exists": self.before is not None,
+                "requested": PHONETIC_SETTINGS, "status": "prepared"}
+        if self.before is not None:
+            path = directory / "config.before.json"
+            info["before_sha256"] = _backup_file(path, self.before)
+            info["backup"] = str(path)
+        return info
+
+    def apply(self):
+        if self.changed:
+            self.path.parent.mkdir(parents=True, exist_ok=True)
+            _write_json(self.path, self.data, config_before=self.before)
+        if _parse_config(self.path.read_bytes()) != self.data:
+            raise ApplyError("ㄅ半注音設定已變動，請關閉設定視窗後重試。")
+
+    def verify_after_restart(self):
+        data = _read_optional(self.current)
+        if not data or not _settings_match(_parse_config(data)):
+            raise ApplyError("未確認傳統注音與兩項聯想設定，請關閉設定視窗後重試。")
+
+
+def _backup_file(path, payload):
+    with path.open("xb") as stream:
+        stream.write(payload)
+        stream.flush()
+        os.fsync(stream.fileno())
+    digest = sha256_bytes(payload)
+    if sha256_bytes(path.read_bytes()) != digest:
+        raise ApplyError("備份核對失敗，未替換碼表：{}".format(path))
+    return digest
 
 
 def _compatible_tables(source_payload, target_payload):
@@ -108,7 +191,7 @@ def _compatible_tables(source_payload, target_payload):
     return summary
 
 
-def prepare_operation(source, target, backup_root):
+def prepare_operation(source, target, backup_root, settings=None):
     """Save an immutable snapshot of the current table, even on repeated applies."""
     source, target = Path(source).resolve(strict=True), Path(target).resolve(strict=True)
     payload, before = source.read_bytes(), target.read_bytes()
@@ -117,21 +200,18 @@ def prepare_operation(source, target, backup_root):
     operation_dir = Path(backup_root).resolve() / operation
     operation_dir.mkdir(parents=True, exist_ok=False)
     backup = operation_dir / "bpmf.before.json"
-    with backup.open("xb") as stream:
-        stream.write(before)
-        stream.flush()
-        os.fsync(stream.fileno())
-    if sha256_bytes(backup.read_bytes()) != sha256_bytes(before):
-        raise ApplyError("備份核對失敗，未替換碼表。")
+    before_hash = _backup_file(backup, before)
     record = {
         "created_at": datetime.now().astimezone().isoformat(),
         "source": str(source), "target": str(target), "backup": str(backup),
         "source_sha256": sha256_bytes(payload),
-        "target_sha256_before": sha256_bytes(before),
+        "target_sha256_before": before_hash,
         "summary": summary, "status": "prepared",
     }
+    if settings is not None:
+        record["settings"] = settings.backup(operation_dir)
     record_path = operation_dir / "apply-record.json"
-    _write_record(record_path, record)
+    _write_json(record_path, record)
     return record_path, record
 
 
@@ -210,13 +290,13 @@ def apply_operation(record_path, replace_callback=None):
                 raise ApplyError("碼表已套用，但安裝目錄內的額外備份核對失敗。")
             record["in_place_backup"] = str(native_backup)
         record.pop("error", None)
-        _write_record(record_path, record)
+        _write_json(record_path, record)
         return record
     except Exception as exc:
         if record.get("status") not in ("restore_required", "applied"):
             record["status"] = "apply_failed"
         record["error"] = str(exc)
-        _write_record(record_path, record)
+        _write_json(record_path, record)
         raise
     finally:
         if created and incoming.exists() and record.get("status") != "restore_required":
@@ -297,10 +377,10 @@ def elevate_worker(record_path, install_dir):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description="備份並套用注音碼表，然後重新啟動 PIME 後端。")
+    parser = argparse.ArgumentParser(description="備份並套用碼表，選用傳統注音、關閉兩項聯想功能，再重啟 PIME。")
     parser.add_argument("--source", type=Path, default=ROOT / "bpmf-541.json")
     parser.add_argument("--install-dir", type=Path)
-    parser.add_argument("--dry-run", action="store_true", help="只檢查來源與安裝位置，不修改檔案或重啟。")
+    parser.add_argument("--dry-run", action="store_true", help="只檢查碼表、安裝位置及個人設定，不修改檔案或重啟。")
     parser.add_argument("--worker", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     if os.name != "nt":
@@ -316,13 +396,18 @@ def main(argv=None):
         return 0
     source = args.source.resolve(strict=True)
     summary = _compatible_tables(source.read_bytes(), target.read_bytes())
+    settings = PhoneticSettings(install_dir)
     print("PIME：{}".format(install_dir), flush=True)
     print("碼表：{}（{} 組讀音，{} 個碼字配對）".format(source, summary["readings"], summary["pairs"]), flush=True)
+    print("ㄅ半注音{}選用傳統注音，關閉聯想排序與輸出後的聯想提示。".format(
+        "將" if settings.changed else "已"), flush=True)
     if args.dry_run:
         print("檢查通過。未建立備份、未替換檔案、未重啟 PIME。", flush=True)
         return 0
-    record_path, record = prepare_operation(source, target, ROOT / "backups")
+    record_path, record = prepare_operation(source, target, ROOT / "backups", settings)
     print("原碼表已備份：{}".format(record["backup"]), flush=True)
+    if "backup" in record["settings"]:
+        print("原設定已備份：{}".format(record["settings"]["backup"]), flush=True)
     try:
         try:
             record = apply_operation(record_path)
@@ -333,22 +418,30 @@ def main(argv=None):
             record = elevate_worker(record_path, install_dir)
         if sha256_bytes(target.read_bytes()) != record["source_sha256"]:
             raise ApplyError("管理員操作後碼表雜湊不符。")
-        print("碼表已套用並通過 SHA-256 核對。正在重新載入 PIME…", flush=True)
+        settings.apply()
+        record["settings"]["status"] = "changed" if settings.changed else "unchanged"
+        _write_json(record_path, record)
+        print("碼表與設定已套用。正在重新載入 PIME…", flush=True)
         record["restart"] = restart_and_verify(install_dir, record["summary"]["pairs"])
         if sha256_bytes(target.read_bytes()) != record["source_sha256"]:
             raise ApplyError("重啟期間碼表已改變，請重新套用。")
+        settings.verify_after_restart()
+        record["settings"]["verified"] = True
         record.update(status="completed", completed_at=datetime.now().astimezone().isoformat())
-        _write_record(record_path, record)
+        _write_json(record_path, record)
         print("完成。碼表已套用，PIME 已重啟，ㄅ半注音後台已就緒。", flush=True)
         print("備份及操作紀錄：{}".format(record_path.parent), flush=True)
         return 0
     except Exception as exc:
         current = json.loads(record_path.read_text(encoding="utf-8-sig"))
-        if current.get("status") == "applied":
+        if current.get("status") == "applied" and current["settings"]["status"] == "prepared":
+            current["status"] = "applied_settings_failed"
+            print("碼表已替換，但未能套用 ㄅ半注音設定。請檢查設定後重新執行。", file=sys.stderr)
+        elif current.get("status") == "applied":
             current["status"] = "applied_restart_failed"
-            print("碼表已套用，但 PIME 重新載入未確認成功。備份已保留。", file=sys.stderr)
+            print("碼表已套用，但未確認 PIME 重新載入及設定。備份已保留。", file=sys.stderr)
         current["error"] = str(exc)
-        _write_record(record_path, current)
+        _write_json(record_path, current)
         print("操作紀錄：{}".format(record_path), file=sys.stderr)
         raise
 

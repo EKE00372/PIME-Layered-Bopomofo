@@ -1,0 +1,171 @@
+# SPDX-License-Identifier: MIT
+"""Exercise the apply command in a temporary PIME installation and user profile."""
+from contextlib import ExitStack
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+import unittest
+from unittest import mock
+
+ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+import apply_bpmf as tool
+
+REQUIRED = {"selCinType": 2, "sortByPhrase": False, "showPhrase": False}
+
+
+@unittest.skipUnless(os.name == "nt", "Windows apply command")
+class ApplySettingsTests(unittest.TestCase):
+    def setUp(self):
+        stack = ExitStack()
+        self.addCleanup(stack.close)
+        self.root = Path(stack.enter_context(tempfile.TemporaryDirectory())).resolve()
+        self.install = self.root / "PIME"
+        self.table = self.install / tool.TABLE_RELATIVE
+        self.table.parent.mkdir(parents=True)
+        (self.install / "PIMELauncher.exe").touch()
+        self.source = self.root / "bpmf-541.json"
+        self.source.write_bytes((ROOT / self.source.name).read_bytes())
+        self.old_table = b" " + self.source.read_bytes()
+        self.table.write_bytes(self.old_table)
+        self.defaults = self.install / "python/input_methods/chephonetic/config/config.json"
+        self.defaults.parent.mkdir(parents=True)
+        self.factory = {"selCinType": 0, "sortByPhrase": True, "showPhrase": True, "candPerPage": 9}
+        self.defaults.write_text(json.dumps(self.factory), encoding="ascii")
+        profile = self.root / "user"
+        appdata = profile / "AppData/Roaming"
+        self.config = appdata / "PIME/chephonetic/config.json"
+        stack.enter_context(mock.patch.dict(os.environ, APPDATA=str(appdata), USERPROFILE=str(profile)))
+        stack.enter_context(mock.patch.object(tool, "ROOT", self.root))
+        self.replace = stack.enter_context(mock.patch.object(tool, "native_replace", side_effect=self.swap))
+        self.restart = stack.enter_context(mock.patch.object(tool, "restart_and_verify", return_value={}))
+        self.elevate = stack.enter_context(mock.patch.object(
+            tool, "elevate_worker", side_effect=tool.ApplyError("UAC cancelled")
+        ))
+
+    def swap(self, target, incoming, backup):
+        self.assertEqual(target, self.table)
+        target.replace(backup)
+        incoming.replace(target)
+
+    def apply(self, *extra):
+        with mock.patch("builtins.print"):
+            return tool.main(["--install-dir", str(self.install), *extra])
+
+    def backup_dir(self):
+        operation, = (self.root / "backups").iterdir()
+        return operation
+
+    def test_first_use_preserves_shipped_defaults(self):
+        self.assertEqual(self.apply(), 0)
+        self.assertEqual(json.loads(self.config.read_bytes()), dict(self.factory, **REQUIRED))
+        self.assertEqual(json.loads(self.defaults.read_bytes()), self.factory)
+        self.assertFalse((self.backup_dir() / "config.before.json").exists())
+
+    def test_existing_settings_are_backed_up_and_changed_before_restart(self):
+        personal = dict(self.factory, selCinType=1, candPerPage=6, custom={"名稱": "保留"})
+        original = json.dumps(personal, ensure_ascii=False).encode("utf-8")
+        self.config.parent.mkdir(parents=True)
+        self.config.write_bytes(original)
+
+        def check_settings(*args):
+            backup = self.backup_dir()
+            self.assertEqual((backup / "config.before.json").read_bytes(), original)
+            self.assertEqual((backup / "bpmf.before.json").read_bytes(), self.old_table)
+            settings = json.loads(self.config.read_text(encoding="ascii"))
+            self.assertEqual(settings, dict(personal, **REQUIRED))
+            return {}
+
+        self.restart.side_effect = check_settings
+        self.assertEqual(self.apply(), 0)
+        self.restart.assert_called_once()
+
+    def test_matching_settings_are_not_rewritten(self):
+        self.config.parent.mkdir(parents=True)
+        original = json.dumps(REQUIRED, indent=7).encode("ascii")
+        self.config.write_bytes(original)
+        self.assertEqual(self.apply(), 0)
+        self.assertEqual(self.config.read_bytes(), original)
+
+    def test_legacy_settings_remain_available_for_pime_migration(self):
+        legacy = self.root / "user/PIME/chephonetic/config.json"
+        legacy.parent.mkdir(parents=True)
+        original = json.dumps(dict(self.factory, keyboardLayout=2)).encode("ascii")
+        legacy.write_bytes(original)
+
+        def migrate(*args):
+            self.assertFalse(self.config.exists())
+            self.config.parent.mkdir(parents=True)
+            self.config.write_bytes(legacy.read_bytes())
+            return {}
+
+        self.restart.side_effect = migrate
+        self.assertEqual(self.apply(), 0)
+        self.assertEqual(json.loads(self.config.read_bytes()), dict(json.loads(original), **REQUIRED))
+        self.assertEqual((self.backup_dir() / "config.before.json").read_bytes(), original)
+
+    def test_concurrent_setting_change_is_not_overwritten(self):
+        self.config.parent.mkdir(parents=True)
+        self.config.write_bytes(self.defaults.read_bytes())
+        changed = json.dumps(dict(self.factory, fontSize=24)).encode("ascii")
+
+        def change_settings(*args):
+            self.swap(*args)
+            self.config.write_bytes(changed)
+
+        self.replace.side_effect = change_settings
+        with self.assertRaises(tool.ApplyError):
+            self.apply()
+        self.assertEqual(self.config.read_bytes(), changed)
+        self.restart.assert_not_called()
+        record = json.loads((self.backup_dir() / "apply-record.json").read_bytes())
+        self.assertEqual(record["status"], "applied_settings_failed")
+
+    def test_dry_run_creates_no_files(self):
+        self.assertEqual(self.apply("--dry-run"), 0)
+        self.assertFalse(self.config.parent.exists())
+        self.assertFalse((self.root / "backups").exists())
+        self.replace.assert_not_called()
+        self.restart.assert_not_called()
+
+    def test_bad_settings_stop_before_replacing_table(self):
+        self.config.parent.mkdir(parents=True)
+        self.config.write_bytes(b"{broken")
+        with self.assertRaises(tool.ApplyError):
+            self.apply()
+        self.assertEqual(self.config.read_bytes(), b"{broken")
+        self.replace.assert_not_called()
+        self.restart.assert_not_called()
+
+    def test_cancelled_uac_leaves_personal_settings_untouched(self):
+        self.config.parent.mkdir(parents=True)
+        original = self.defaults.read_bytes()
+        self.config.write_bytes(original)
+        self.replace.side_effect = PermissionError()
+        with self.assertRaises(tool.ApplyError):
+            self.apply()
+        self.elevate.assert_called_once()
+        self.assertEqual(self.config.read_bytes(), original)
+        self.assertEqual(self.table.read_bytes(), self.old_table)
+        self.restart.assert_not_called()
+
+    def test_setting_changed_during_restart_prevents_success(self):
+        self.config.parent.mkdir(parents=True)
+        self.config.write_bytes(self.defaults.read_bytes())
+
+        def change_settings(*args):
+            self.config.write_text(json.dumps(dict(REQUIRED, showPhrase=True)), encoding="ascii")
+            return {}
+
+        self.restart.side_effect = change_settings
+        with self.assertRaises(tool.ApplyError):
+            self.apply()
+        self.restart.assert_called_once()
+        record = json.loads((self.backup_dir() / "apply-record.json").read_bytes())
+        self.assertNotEqual(record["status"], "completed")
+
+
+if __name__ == "__main__":
+    unittest.main()

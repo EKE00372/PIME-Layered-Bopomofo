@@ -197,10 +197,10 @@ def bundle_readme(release, manifest):
 適用於 PIME `1.3.0` 及 `2.0.0-beta4` 至 `2.0.0-beta6` 的 ㄅ半注音。`apply-bpmf.cmd` 會優先使用 PIME 內附的 Python。
 
 1. 安裝 PIME 時勾選「注音」組件。升級 PIME 後，請重新套用碼表。
-2. 在 ㄅ半注音選用「傳統注音」。要保留碼表的候選順序，請關閉「優先以聯想字詞排序候選清單」。
-3. 把 ZIP 解壓到可寫入的資料夾，雙擊 `apply-bpmf.cmd` 套用 `{filename}`。待視窗顯示「ㄅ半注音後台已就緒」即完成。
+2. 關閉 ㄅ半注音設定視窗，把 ZIP 解壓到可寫入的資料夾，雙擊 `apply-bpmf.cmd` 套用 `{filename}`。
+3. 腳本會自動選用「傳統注音」，關閉「優先以聯想字詞排序候選清單」及「中文模式下輸出字串後顯示聯想字詞」，保留其他設定。待 PIME 重啟並顯示「ㄅ半注音後台已就緒」即完成。
 
-套用前會備份現有碼表。到解壓資料夾的 `backups/` 查找 `bpmf.before.json` 和操作紀錄。
+套用前會將原碼表 `bpmf.before.json`、既有的個人設定 `config.before.json` 和操作紀錄 `apply-record.json` 存到 `backups/` 的同一個子資料夾。首次建立個人設定時沒有舊設定檔可備份。
 
 `SHA256SUMS` 可核對碼表，`data/release-{profile}.json` 記錄發布資訊。
 
