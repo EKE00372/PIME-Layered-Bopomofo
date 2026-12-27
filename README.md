@@ -65,9 +65,21 @@ apply-bpmf.cmd --source bpmf-mcbopomofo.json
 
 2. **確認成品。** 指令成功結束後，根目錄的 `bpmf-541.json` 與 `bpmf-mcbopomofo.json` 會更新。下載網址、大小與校驗碼會同步寫入來源清單，發布資訊及 `data/SHA256SUMS` 也會更新。[來源清單](data/sources.json)
 
+3. **查看新舊碼表差異。** 用瀏覽器開啟 `build/diffs/bpmf-541.html` 或 `build/diffs/bpmf-mcbopomofo.html`。每份報告都比較同一方案更新前後的碼表，可以搜尋字、注音或鍵碼，篩選前 9 位、前 18 位、跨頁及升降至少 9 位的候選。下次成功生成會覆寫報告，若要保留請先另存。
+
 若教育部辭典欄位有變或有效讀音、小麥分數的配對數大幅下降，腳本會停止更新，保留兩份舊碼表與發布資訊。請依錯誤訊息核對來源版本和欄位格式。
 
 要重新生成並核對目前固定版本的成品，可參照[固定來源與重現](docs/SOURCES.md#固定來源與重現)。
+
+### 單獨比較兩份碼表
+
+在專案根目錄開啟 cmd，依序指定舊表與新表。以下範例比較倉庫內的兩種排序方案。
+
+```cmd
+python scripts\release.py diff bpmf-541.json bpmf-mcbopomofo.json
+```
+
+開啟 `build/diffs/comparison.html` 查看結果。這個指令只寫入離線報告，不下載資料、不修改碼表。
 
 ## 打包發布
 

@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT
-"""Refresh the pinned tables and build the two Windows release bundles."""
+"""Refresh, compare and package PIME Bopomofo tables."""
 
 import argparse
 from hashlib import sha256
@@ -21,6 +21,7 @@ import generate_bpmf as weighted
 from mcbopomofo import generate_bpmf as mcbopomofo
 from prepare_sources import prepare_snapshot
 from source_updates import update_sources
+from table_diff import compare_tables, render_report
 from table_sources import json_bytes
 
 PROFILES = ("541", "mcbopomofo")
@@ -28,6 +29,7 @@ MANIFEST = ROOT / "data/sources.json"
 CHECKSUMS = ROOT / "data/SHA256SUMS"
 TABLES = {profile: ROOT / f"bpmf-{profile}.json" for profile in PROFILES}
 RECORDS = {profile: ROOT / f"data/release-{profile}.json" for profile in PROFILES}
+REPORT_DIR = ROOT / "build/diffs"
 DEFAULT_APPLY_SOURCE = b'default=ROOT / "bpmf-541.json"'
 
 
@@ -145,13 +147,27 @@ def copy_cached_inputs(cache, staging, manifest):
             shutil.copyfile(source, target)
 
 
+def publish_with_reports(originals, updates):
+    # Use the pre-refresh snapshots, including when the selected sources changed.
+    reports = {}
+    for table in TABLES.values():
+        diff = compare_tables(originals[table], updates[table])
+        path = REPORT_DIR / table.with_suffix(".html").name
+        reports[path] = diff["summary"]
+        originals[path] = existing_bytes(path)
+        updates[path] = render_report(diff)
+    replace_release_files(originals, updates)
+    for path, summary in reports.items():
+        print(f"{path} ({summary['moved']} moved, {summary['cross_page']} across pages)")
+
+
 def refresh_releases(cache, download, selections=None):
     paths = [MANIFEST, CHECKSUMS, *TABLES.values(), *RECORDS.values()]
     originals = {path: path.read_bytes() for path in paths}
     manifest = json.loads(originals[MANIFEST])
     if not selections:
         updates = generate_release_files(cache, download, manifest, originals)
-        replace_release_files(originals, updates)
+        publish_with_reports(originals, updates)
         return
 
     cache.mkdir(parents=True, exist_ok=True)
@@ -171,7 +187,7 @@ def refresh_releases(cache, download, selections=None):
                 if previous != payload:
                     originals[target] = previous
                     updates[target] = payload
-        replace_release_files(originals, updates)
+        publish_with_reports(originals, updates)
 
 
 def bundle_readme(release, manifest):
@@ -285,6 +301,11 @@ def main(argv=None):
     refresh.add_argument("--pime-ref", metavar="REF", help="Update PIME sources from a branch, tag or commit.")
     refresh.add_argument("--mcbopomofo-ref", metavar="REF",
                          help="Update the McBopomofoWeb language model from a branch, tag or commit.")
+    diff = commands.add_parser("diff", help="Compare two local PIME tables without refreshing sources.")
+    diff.add_argument("old", type=Path, help="Previous table JSON.")
+    diff.add_argument("new", type=Path, help="New table JSON.")
+    diff.add_argument("--output-dir", type=Path, default=REPORT_DIR,
+                      help="Directory for the standalone comparison.html report.")
     package = commands.add_parser("package", help="Verify published tables and create both ZIPs.")
     package.add_argument("--output-dir", type=Path, default=ROOT / "build/releases")
     args = parser.parse_args(argv)
@@ -293,6 +314,16 @@ def main(argv=None):
                     "pime": args.pime_ref, "mcbopomofo_web": args.mcbopomofo_ref}
         refresh_releases(args.cache_dir.resolve(), args.download,
                          {source: ref for source, ref in selected.items() if ref is not None})
+    elif args.command == "diff":
+        output = args.output_dir.resolve() / "comparison.html"
+        if output.resolve() in (args.old.resolve(), args.new.resolve()):
+            parser.error("The report must not overwrite an input table.")
+        old, new = args.old.read_bytes(), args.new.read_bytes()
+        validate_table_bytes(old)
+        validate_table_bytes(new)
+        report = render_report(compare_tables(old, new))
+        replace_release_files({output: existing_bytes(output)}, {output: report})
+        print(output)
     else:
         package_releases(args.output_dir.resolve())
 

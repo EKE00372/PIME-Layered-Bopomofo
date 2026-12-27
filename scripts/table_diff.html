@@ -1,0 +1,185 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: MIT -->
+<html lang="zh-Hant">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>碼表差異報告</title>
+<style>
+* { box-sizing: border-box }
+body {
+  margin: 0; background: #f3f6f8; color: #183346; font: 16px/1.6 "Segoe UI","Microsoft JhengHei",sans-serif;
+  font-variant-numeric: tabular-nums; --muted: #506779; --accent: #006e67; --rule: #dae3e9;
+}
+main { max-width: 1070px; padding: 36px 26px; margin: auto }
+h1,h2,p,dl,dd { margin: 0 }
+h1 { font-size: clamp(25px,4vw,34px) }
+h2 { font-size: 20px }
+.brand { color: var(--accent); font-size: 13px; font-weight: 700; letter-spacing: .12em }
+#names { margin: 4px 0 14px; overflow-wrap: anywhere }
+small,details,dt,#count,p.note { font-size: 14px; color: var(--muted) }
+summary { color: var(--accent); cursor: pointer; width: fit-content }
+details p { margin-top: 6px; overflow-wrap: anywhere }
+code { font-family: Consolas,monospace }
+dl,section { background: white; border: 1px solid var(--rule); border-radius: 12px; margin-top: 22px }
+dl { display: grid; grid-template-columns: repeat(5,1fr); padding: 6px 12px }
+dl div { padding: 10px 12px }
+dd { font-size: 24px; font-weight: 600 }
+.note { margin: 9px 4px }
+.head,nav,.filters { display: flex; align-items: center; gap: 10px; flex-wrap: wrap }
+.head,nav { padding: 16px 20px; justify-content: space-between }
+input,button,select { font: inherit; color: inherit; background: white; padding: 6px 10px; border: 1px solid #a7bdc9; border-radius: 6px }
+input[type=search] { min-width: 0; width: 15em; max-width: 100% }
+input[type=number] { width: 5em }
+button:enabled { color: var(--accent); cursor: pointer }
+button:enabled:hover { background: #e8f5f4 }
+button:disabled { opacity: .45 }
+:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
+.scroll { overflow-x: auto }
+table { width: 100%; text-align: left; border-collapse: collapse; white-space: nowrap }
+th,td { padding: 9px 18px; border-bottom: 1px solid var(--rule) }
+th { font-size: 14px; background: #eaf0f4; color: #385266 }
+td:first-child { font-size: 21px; font-weight: 600 }
+td:nth-child(3) { font-family: Consolas,monospace; color: var(--muted) }
+td:last-child { font-weight: 600; color: var(--accent) }
+td.down,td.removed { color: #a64027 }
+tr:hover { background: #f3f9fa }
+nav { justify-content: center }
+#empty { text-align: center; padding: 32px 10px; color: var(--muted) }
+[hidden] { display: none }
+@media (max-width: 680px) {
+  main { padding: 20px 12px }
+  dl { grid-template-columns: repeat(2,1fr) }
+  dl div { padding: 6px }
+  dd { font-size: 20px }
+  .head,nav { padding: 12px }
+  .filters,input[type=search],select { width: 100% }
+  th,td { padding: 7px 9px; font-size: 14px }
+  nav { gap: 6px; font-size: 14px }
+}
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <div class="brand">PIME · LAYERED BOPOMOFO</div>
+    <h1>碼表差異報告</h1>
+    <p id="names"></p>
+    <details>
+      <summary>查看檔案校驗碼與整組增減的讀音</summary>
+      <p>舊表 SHA-256　<code id="oldHash"></code></p>
+      <p>新表 SHA-256　<code id="newHash"></code></p>
+      <p id="added"></p><p id="removed"></p>
+    </details>
+  </header>
+  <dl id="stats" aria-label="變動摘要"></dl>
+  <p class="note">每頁 9 字。前 9 格及前 18 格統計同一位置換字、增加或減少的格數。明細按讀音與字逐筆列出，舊順位或新順位進入範圍就會顯示。</p>
+  <section>
+    <div class="head">
+      <h2>變動明細　<small id="count" role="status"></small></h2>
+      <div class="filters" id="filters">
+        <input id="search" type="search" aria-label="搜尋候選字、注音或鍵碼" placeholder="搜尋候選字、注音或鍵碼">
+        <select id="kind" aria-label="篩選變動類型">
+          <option value="all">全部變動</option>
+          <option value="first9">前 9 位</option><option value="first18">前 18 位</option>
+          <option value="cross">跨頁移動</option><option value="large">升降至少 9 位</option>
+          <option value="up">順位提前</option><option value="down">順位退後</option>
+          <option value="added">新增配對</option><option value="removed">移除配對</option>
+          <option value="newChar">全表新增字</option><option value="lostChar">全表移除字</option>
+        </select>
+      </div>
+    </div>
+    <div id="grid" class="scroll">
+      <table aria-label="新舊候選字順位">
+        <thead><tr><th>字</th><th>注音</th><th>鍵碼</th><th>順位（舊 → 新）</th><th>頁碼（舊 → 新）</th><th>變動</th></tr></thead>
+        <tbody id="rows"></tbody>
+      </table>
+    </div>
+    <p id="empty" hidden></p>
+    <nav id="pager" aria-label="報告分頁">
+      <button id="prev">上一頁</button>
+      <label>第 <input id="page" type="number" min="1" value="1" aria-label="報告頁碼"> / <span id="pages"></span> 頁</label>
+      <button id="next">下一頁</button>
+    </nav>
+  </section>
+  <noscript>請在瀏覽器啟用 JavaScript 以查看這份離線報告。</noscript>
+</main>
+<script type="application/json" id="data">__TABLE_DIFF_JSON__</script>
+<script>
+"use strict";
+const el = id => document.getElementById(id);
+const data = JSON.parse(el("data").textContent);
+const fmt = n => n.toLocaleString("zh-TW");
+function append(parent, tag, text = "") {
+  const node = document.createElement(tag);
+  node.textContent = text;
+  parent.append(node);
+  return node;
+}
+el("names").textContent = "舊表　" + data.old.name + "　→　新表　" + data.new.name;
+el("oldHash").textContent = data.old.sha256;
+el("newHash").textContent = data.new.sha256;
+for (const [id, title, list] of [["added","新增",data.added_readings],["removed","移除",data.removed_readings]]) {
+  el(id).textContent = title + "讀音 " + fmt(list.length) + " 組　" + (list.join("、") || "無");
+}
+const labels = {
+  changed_readings: "變動讀音組數", moved: "順位移動", cross_page: "跨頁移動", first9_slots: "前 9 格變動", first18_slots: "前 18 格變動",
+  large_moves: "升降至少 9 位", added_pairs: "新增配對", removed_pairs: "移除配對", added_characters: "全表新增字數", removed_characters: "全表移除字數"
+};
+for (const [key, label] of Object.entries(labels)) {
+  const box = append(el("stats"), "div");
+  append(box, "dt", label);
+  append(box, "dd", fmt(data.summary[key]));
+}
+const within = (r, n) => (r.old ?? Infinity) <= n || (r.new ?? Infinity) <= n;
+const kinds = {
+  all: () => true, first9: r => within(r, 9), first18: r => within(r, 18),
+  cross: r => r.delta !== null && r.old_page !== r.new_page, large: r => Math.abs(r.delta) >= data.page_size,
+  up: r => r.delta > 0, down: r => r.delta < 0, added: r => r.old === null, removed: r => r.new === null,
+  newChar: r => r.unique && r.old === null, lostChar: r => r.unique && r.new === null
+};
+const sequence = (a, b) => (a ?? "—") + " → " + (b ?? "—");
+const limit = 50;
+let matches, page;
+function render(number) {
+  const pages = Math.max(1, Math.ceil(matches.length / limit));
+  page = Math.min(pages, Math.max(1, Math.trunc(number) || 1));
+  el("pages").textContent = pages;
+  el("page").max = pages;
+  el("page").value = page;
+  el("prev").disabled = page === 1;
+  el("next").disabled = page === pages;
+  el("pager").hidden = pages === 1;
+  el("count").textContent = fmt(matches.length) + " 筆";
+  el("grid").hidden = matches.length === 0;
+  el("empty").hidden = matches.length !== 0;
+  el("empty").textContent = data.rows.length ? "沒有符合條件的變動。" : "新舊碼表的讀音、候選字及順位完全相同。";
+  el("rows").replaceChildren();
+  for (const r of matches.slice((page - 1) * limit, page * limit)) {
+    const tr = append(el("rows"), "tr");
+    for (const value of [r.char, r.reading, r.key, sequence(r.old, r.new), sequence(r.old_page, r.new_page)]) append(tr,"td",value);
+    const change = r.old === null ? "新增" + (r.unique ? "字" : "配對") :
+      r.new === null ? "移除" + (r.unique ? "字" : "配對") :
+      (r.delta > 0 ? "↑ 提前 " : "↓ 退後 ") + fmt(Math.abs(r.delta)) + " 位";
+    append(tr,"td",change).className = r.new === null ? "removed" : r.delta < 0 ? "down" : "";
+  }
+}
+function filter() {
+  const query = el("search").value.trim().toLowerCase();
+  const include = kinds[el("kind").value];
+  matches = data.rows.filter(r => include(r) && (!query || r.char.includes(query) || r.reading.includes(query) || r.key.toLowerCase().includes(query)));
+  render(1);
+}
+el("filters").hidden = data.rows.length === 0;
+el("search").oninput = el("kind").onchange = filter;
+function goTo(number) {
+  render(number);
+  el("filters").closest("section").scrollIntoView({block: "start"});
+}
+el("prev").onclick = () => goTo(page - 1);
+el("next").onclick = () => goTo(page + 1);
+el("page").onchange = () => goTo(el("page").valueAsNumber);
+filter();
+</script>
+</body>
+</html>
