@@ -65,16 +65,48 @@ class LauncherTests(unittest.TestCase):
 
 
 class ProtocolTests(unittest.TestCase):
-    def test_beta_sends_json_lines_and_waits_until_the_table_is_ready(self):
-        responses = [{"success": True, "seqNum": i} for i in range(1, 6)]
-        responses[2]["return"] = True
-        responses[3]["return"] = False
-        reader = io.BytesIO(b"".join(json.dumps(reply).encode("utf-8") + b"\n" for reply in responses))
+    def probe(self, responses, line_based=True):
+        replies = [json.dumps({"success": True, "seqNum": i, **reply}).encode("utf-8")
+                   for i, reply in enumerate(responses, 1)]
+        reader = io.BytesIO(b"".join(reply + b"\n" for reply in replies))
+        self.messages = []
+
+        def write(fd, data):
+            self.assertEqual(data.endswith(b"\n"), line_based)
+            self.messages.append(json.loads(data))
+            return len(data)
+
         with mock.patch.object(restart.os, "fdopen", return_value=reader), \
-                mock.patch.object(restart.os, "write", side_effect=lambda fd, data: len(data)) as write, \
+                mock.patch.object(restart.os, "write", side_effect=write), \
+                mock.patch.object(restart.os, "read", side_effect=replies), \
                 mock.patch.object(restart.time, "sleep"):
-            restart.probe_requests(42, True)
-        messages = [call.args[1] for call in write.call_args_list]
-        self.assertTrue(all(message.endswith(b"\n") for message in messages))
-        self.assertEqual([json.loads(message)["method"] for message in messages],
-                         ["init", "onActivate", "filterKeyDown", "filterKeyDown", "onDeactivate"])
+            restart.probe_requests(42, line_based)
+
+    def test_beta_waits_for_initial_load_and_reload_after_activation(self):
+        loading, ready = {"return": True}, {"return": False}
+        self.probe([{}, loading, ready, {}, loading, ready, {}])
+        self.assertEqual([m["method"] for m in self.messages], [
+            "init", "filterKeyDown", "filterKeyDown", "onActivate",
+            "filterKeyDown", "filterKeyDown", "onDeactivate",
+        ])
+        for message in self.messages:
+            if message["method"] == "filterKeyDown":
+                self.assertEqual(message["keyCode"], 0x12)
+                self.assertEqual(message["keyStates"][0x12], 0x80)
+
+    def test_beta_loading_timeout_does_not_activate(self):
+        with mock.patch.object(restart.time, "monotonic", side_effect=[0, 4]), \
+                self.assertRaisesRegex(RuntimeError, "did not finish loading"):
+            self.probe([{}, {"return": True}])
+        self.assertEqual([m["method"] for m in self.messages], ["init", "filterKeyDown"])
+
+    def test_beta_rejects_failed_request_after_activation(self):
+        with self.assertRaisesRegex(RuntimeError, "request failed: filterKeyDown"):
+            self.probe([{}, {"return": False}, {}, {"success": False}])
+        self.assertEqual([m["method"] for m in self.messages],
+                         ["init", "filterKeyDown", "onActivate", "filterKeyDown"])
+
+    def test_legacy_protocol_activates_without_key_probes_or_newlines(self):
+        self.probe([{}, {}, {}], line_based=False)
+        self.assertEqual([m["method"] for m in self.messages],
+                         ["init", "onActivate", "onDeactivate"])

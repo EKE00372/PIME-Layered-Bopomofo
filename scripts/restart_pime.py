@@ -172,7 +172,7 @@ def launcher_tree(api, install_dir, line_based):
         launcher = launchers[0]
         return launcher, None if line_based else launcher
     if line_based and len(launchers) == 2:
-        # Beta4 runs the same executable as a watchdog and a /worker child.
+        # PIME 2.0 runs the same executable as a watchdog and a /worker child.
         watchdog, worker = launchers
         if watchdog["parent_pid"] == worker["pid"]:
             watchdog, worker = worker, watchdog
@@ -284,22 +284,25 @@ def probe_requests(fd, line_based):
             replies.append({"method": method, "success": True})
             return reply
 
-        request("init", id=PHONETIC_GUID, isWindows8Above=True,
-                isMetroApp=False, isUiLess=False, isConsole=False)
-        request("onActivate", isKeyboardOpen=True)
-        if line_based:
-            # While the beta4 table is loading, its filter returns True. With a
-            # table loaded, it returns False for a shortcut with Alt held down.
+        def table_ready():
+            # The filter consumes all keys while loading, then passes Alt through.
             alt = 0x12
             key_states = [0] * 256
             key_states[alt] = 0x80
+            reply = request("filterKeyDown", charCode=0, keyCode=alt, repeatCount=1,
+                            scanCode=0, isExtended=False, keyStates=key_states)
+            return reply.get("return") is False
 
-            def table_ready():
-                reply = request("filterKeyDown", charCode=0, keyCode=alt, repeatCount=1,
-                                scanCode=0, isExtended=False, keyStates=key_states)
-                return reply.get("return") is False
-
+        request("init", id=PHONETIC_GUID, isWindows8Above=True,
+                isMetroApp=False, isUiLess=False, isConsole=False)
+        if line_based:
+            # In beta5/6, activating too early makes the next request access
+            # the table before the asynchronous loader has assigned it.
             wait_until(table_ready, 4, "The PIME Bopomofo table did not finish loading.")
+        request("onActivate", isKeyboardOpen=True)
+        if line_based:
+            # The activated service may reload the table after checking its settings.
+            wait_until(table_ready, 4, "The PIME Bopomofo table was not ready after activation.")
         request("onDeactivate")
     return replies
 
@@ -322,7 +325,7 @@ def probe_current_backend(install_dir, expected_pairs, pipe_pid):
         os.close(fd)
 
     if line_based:
-        # Beta4 uses cincount.json for candidate learning. It does not store
+        # PIME 2.0 uses cincount.json for candidate learning. It does not store
         # the installed table's size in that per-user file.
         return {"requests": replies, "table_ready": True}
 
