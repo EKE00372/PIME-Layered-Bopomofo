@@ -64,6 +64,8 @@ apply-bpmf.cmd --source bpmf-mcbopomofo.json
 
 2. **確認成品。** 指令成功結束後，根目錄的 `bpmf-541.json` 與 `bpmf-mcbopomofo.json` 會更新。下載網址、大小與校驗碼會同步寫入來源清單，發布資訊及 `data/SHA256SUMS` 也會更新。[來源清單](data/sources.json)
 
+若教育部辭典欄位有變或有效讀音、小麥分數的配對數大幅下降，腳本會停止更新，保留兩份舊碼表與發布資訊。請依錯誤訊息核對來源版本和欄位格式。
+
 要使用清單內的版本重新生成，執行 `python scripts\release.py refresh --download`。
 
 要重新生成並核對目前固定版本的成品，可參照[固定來源與重現](docs/SOURCES.md#固定來源與重現)。

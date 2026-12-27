@@ -9,6 +9,7 @@
 import argparse
 import hashlib
 import json
+import math
 from pathlib import Path
 import re
 import sys
@@ -17,27 +18,42 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts"))
 
 from download_sources import ensure_source
-from table_sources import json_bytes, load_pime_tables
+from table_sources import json_bytes, load_pime_tables, require_coverage
 
 
 def read_web_data(path):
     text = path.read_text(encoding="utf-8-sig")
-    text = text[text.index(chr(96)) + 1:text.rindex(chr(96))]
+    start, end = text.find("`"), text.rfind("`")
+    if start < 0 or start == end:
+        raise ValueError("小麥注音 WebData.ts 缺少語言模型資料。")
+    text = text[start + 1:end]
     # Decode one JavaScript template-literal escape layer, then JSON.
     text = re.sub(r"\\(.)", lambda m: {"n": "\n", "r": "\r", "t": "\t"}.get(m[1], m[1]), text)
     data = json.loads(text)
+    if not isinstance(data, dict):
+        raise ValueError("小麥注音 WebData.ts 的語言模型格式不符。")
     result = {}
     for key, value in data.items():
         if len(key) != 2:
             continue
+        if not isinstance(value, str):
+            raise ValueError(f"小麥注音 {key!r} 的候選與分數格式不符。")
         values = value.split(" ")
         if len(values) % 2:
-            raise ValueError("Unpaired WebData value/score")
+            raise ValueError(f"小麥注音 {key!r} 的候選與分數未成對。")
         pairs = {}
         for character, score in zip(values[::2], values[1::2]):
             if len(character) == 1:
-                pairs[character] = max(float(score), pairs.get(character, float("-inf")))
+                try:
+                    number = float(score)
+                except ValueError as exc:
+                    raise ValueError(f"小麥注音 {key!r}「{character}」的分數無效：{score}") from exc
+                if not math.isfinite(number):
+                    raise ValueError(f"小麥注音 {key!r}「{character}」的分數無效：{score}")
+                pairs[character] = max(number, pairs.get(character, number))
         result[key] = pairs
+    # Count each (model key, character) once, even if its score is repeated.
+    require_coverage("小麥注音單字分數", sum(map(len, result.values())), 14_840)
     return result
 
 
@@ -81,11 +97,22 @@ def generate_table(cache, manifest, download_missing):
     cases, metadata = load_pime_tables(cache)
     scores = read_web_data(model_source(cache, manifest, download_missing))
     chardefs = {}
+    matched_pairs = matched_readings = 0
+    has_distinct_scores = False
     for key, reading, segments in cases:
         original = [character for segment in segments for character in segment]
         reading_scores = scores.get(encode_reading(reading), {})
+        matches = [reading_scores[char] for char in original if char in reading_scores]
+        matched_pairs += len(matches)
+        matched_readings += bool(matches)
+        if len(set(matches)) > 1:
+            has_distinct_scores = True
         chardefs[key] = sorted(original, key=lambda char: (char not in reading_scores,
                                                            -reading_scores.get(char, 0)))
+    require_coverage("小麥注音與 PIME 同音同字配對", matched_pairs, 14_366)
+    require_coverage("小麥注音與 PIME 匹配的讀音", matched_readings, 1_334)
+    if not has_distinct_scores:
+        raise ValueError("小麥注音的所有同音候選都只有同分資料，請檢查分數格式。")
     return json_bytes(dict(metadata, cname="小麥注音排序方案",
                            ename="FrequencyIntegratedBopomofo", chardefs=chardefs))
 

@@ -56,10 +56,13 @@ def generate_profile(label, inputs, rates, projection):
     frequencies = mix_character_rates(rates, weights)
     evidence = readings.reading_evidence(
         mix_word_evidence(words, projection, weights), unique, all_readings, records)
+    # The dictionary can still parse while no longer matching the corpus or PIME.
+    tables.require_coverage("教育部讀音與國教院詞表配對", evidence[-1], 36_501)
     if not all(math.isclose(value, evidence[1][char], rel_tol=1e-10, abs_tol=1e-8)
                for char, value in frequencies.items()):
         raise ValueError("Reading evidence and character frequency use different units.")
     merged, pools, moves = {}, [], []
+    supported_pairs = 0
     for key, reading, segments in cases:
         original = [char for segment in segments for char in segment]
         by_char = {char: readings.bounds(char, reading, frequencies, evidence)
@@ -72,12 +75,14 @@ def generate_profile(label, inputs, rates, projection):
                 item["lower"] = item["upper"]
         # Preserve the original historical-only freeze, including both endpoints.
         for char in original:
+            if any(len(word) > 1 for word in by_char[char].get("examples", ())):
+                supported_pairs += 1
+                continue
             matching = [entry for entry in records.get(char, [])
                         if entry["syllables"] == [reading]]
             if matching and all(entry["definition_raw"].lstrip().startswith("古代")
                                 for entry in matching):
-                if not any(len(word) > 1 for word in by_char[char].get("examples", [])):
-                    by_char[char]["promotion_frozen"] = "Inherited historical-only protection; fixed position."
+                by_char[char]["promotion_frozen"] = "Inherited historical-only protection; fixed position."
         result, offset = [], 0
         for source, segment in zip(tables.SOURCE_NAMES, segments):
             reordered, block = pool.reorder_segment(segment, by_char, {}, offset)
@@ -92,6 +97,7 @@ def generate_profile(label, inputs, rates, projection):
         if len(result) != len(original) or set(result) != set(original):
             raise ValueError("The generated table changed the candidate set.")
         merged[key] = result
+    tables.require_coverage("有多字詞讀音佐證的 PIME 候選", supported_pairs, 4_908)
     cname = "541權重排序方案" if label == "541" else "注音（書口新" + label + "・2倍字頻試算）"
     table = dict(metadata, cname=cname, ename="COCTWeightedPool" + label, chardefs=merged)
     report = {

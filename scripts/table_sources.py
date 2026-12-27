@@ -7,10 +7,20 @@ from __future__ import annotations
 from collections import Counter
 import importlib.util
 import json
+import math
 
 
 SOURCE_FILES = ("bpmf.json", "thphonetic.json", "CnsPhonetic.json")
 SOURCE_NAMES = ("traditional", "terry", "cns")
+
+
+def require_coverage(metric, count, reference):
+    """Compare against a reviewed snapshot, never the data being refreshed."""
+    minimum = math.ceil(reference * 0.90)
+    if count < minimum:
+        raise ValueError(f"{metric}只有 {count:,} 筆，低於最低要求 {minimum:,} 筆"
+                         f"（基準 {reference:,} 筆的 90%）。請檢查來源格式與版本。")
+
 
 def is_private_use(character: str) -> bool:
     codepoint = ord(character)

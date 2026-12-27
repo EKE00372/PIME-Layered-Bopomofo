@@ -12,10 +12,14 @@ from pathlib import Path
 import hashlib
 import json
 import re
+import sys
 import zipfile
 from xml.etree import ElementTree as ET
 
 ROOT = Path(__file__).resolve().parent
+sys.path.insert(0, str(ROOT.parent))
+from table_sources import require_coverage
+
 NAME = 'dict_concised_2014_20260929'
 WORKBOOK = ROOT / (NAME + '.xlsx')
 NS = {'m': 'http://schemas.openxmlformats.org/spreadsheetml/2006/main'}
@@ -23,6 +27,8 @@ URI = '{' + NS['m'] + '}'
 SYLLABLE = re.compile(r'[˙]?[ㄅ-ㄩ]{1,3}[ˊˇˋ˙]?')
 QUALIFIERS = ('又音', '語音', '讀音', '古音', '古讀', '舊讀', '變')
 VARIANT_TYPES = {'1': '變', '2': '又音', '3': '語音', '4': '讀音'}
+READING_HEADINGS = {'A': '字詞名', 'G': '注音一式', 'I': '變體注音',
+                    'N': '釋義', 'O': '多音參見訊息'}
 
 
 def sha(path):
@@ -47,9 +53,11 @@ def extract_syllables(raw, expected_length):
 
 
 def iter_rows(path):
-    with zipfile.ZipFile(path) as archive:
+    # Release the XLSX on early rejection so Windows can remove the staging folder.
+    with zipfile.ZipFile(path) as archive, archive.open('xl/sharedStrings.xml') as shared, \
+            archive.open('xl/worksheets/sheet1.xml') as sheet:
         strings = []
-        for _, element in ET.iterparse(archive.open('xl/sharedStrings.xml'), events=('end',)):
+        for _, element in ET.iterparse(shared, events=('end',)):
             if element.tag != URI + 'si':
                 continue
             # Ignore optional phonetic-guide nodes, retaining displayed text.
@@ -65,7 +73,7 @@ def iter_rows(path):
             element.clear()
         workbook = ET.fromstring(archive.read('xl/workbook.xml'))
         sheets = [dict(s.attrib) for s in workbook.find('m:sheets', NS)]
-        for _, element in ET.iterparse(archive.open('xl/worksheets/sheet1.xml'), events=('end',)):
+        for _, element in ET.iterparse(sheet, events=('end',)):
             if element.tag != URI + 'row':
                 continue
             row = {}
@@ -89,6 +97,13 @@ def dump(filename, value):
     return {'filename': filename, 'bytes': path.stat().st_size, 'sha256': sha(path)}
 
 
+def validate_headings(headings):
+    for column, name in READING_HEADINGS.items():
+        actual = ''.join(excel_text(headings.get(column, '')).split())
+        if actual != name:
+            raise ValueError(f'教育部辭典 {column} 欄應為「{name}」，實際為「{actual}」。')
+
+
 def main(*, download_url=None):
     ROOT.mkdir(parents=True, exist_ok=True)
     words = defaultdict(list)
@@ -97,14 +112,21 @@ def main(*, download_url=None):
     invalid = []
     flags = Counter()
     row_count = 0
+    valid_variants = 0
     for number, row, sheet_meta in iter_rows(WORKBOOK):
         if number == 1:
+            validate_headings(row)
             headings, sheets = row, sheet_meta
             continue
-        if not row.get('A') or not row.get('G'):
-            continue
+        if not headings:
+            raise ValueError('教育部辭典缺少第 1 列欄名。')
+        title = excel_text(row.get('A', '')).strip()
+        if not title or not row.get('G', '').strip():
+            if not any(value.strip() for value in row.values()):
+                continue
+            # Dropping one reading could make a heteronym look unambiguous.
+            raise ValueError(f'教育部辭典第 {number} 列缺少字詞名或注音一式。')
         row_count += 1
-        title = excel_text(row['A']).strip()
         syllables, qualifiers, residue = extract_syllables(row['G'], len(title))
         definition = excel_text(row.get('N', '')).strip()
         clues = []
@@ -133,6 +155,8 @@ def main(*, download_url=None):
             record['variant_type_label'] = VARIANT_TYPES.get(row.get('H', '').strip())
             if variant is None:
                 invalid.append({'source_row': number, 'title': title, 'field': 'I', 'reading_raw': variant_raw, 'residue': variant_residue})
+            else:
+                valid_variants += 1
         if syllables is None:
             invalid.append({'source_row': number, 'title': title, 'field': 'G', 'reading_raw': row['G'], 'residue': residue})
         words[title].append(record)
@@ -157,6 +181,11 @@ def main(*, download_url=None):
         if len(all_options) == 1 and fully_parsed_all:
             all_unique[title] = list(next(iter(all_options)))
         primary_counts[len(primary)] += 1
+
+    # Reviewed dictionary 2014_20260929. A few unparseable readings are normal.
+    require_coverage('教育部唯一讀音字詞', len(all_unique), 42_889)
+    require_coverage('教育部有效單字', sum(bool(all_readings[c]) for c in characters), 6_028)
+    require_coverage('教育部有效變體注音', valid_variants, 840)
 
     type_coverage = defaultdict(lambda: defaultdict(lambda: {'dictionary_word_type_count': 0, 'examples': []}))
     for title, reading in all_unique.items():
