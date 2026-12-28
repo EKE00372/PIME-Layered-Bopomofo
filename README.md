@@ -66,7 +66,7 @@ apply-bpmf.cmd --source bpmf-mcbopomofo.json
 
 ## 打包發布
 
-提交更新，再推送以 `v` 開頭的版本標籤，例如 `v1.0`。GitHub Actions 會核對兩份成品並建立包含兩個 ZIP 的 Release 草稿。確認後可從 GitHub Releases 發布。
+本專案採用 `v主版本.子版本`，例如 `v2.0`、`v2.1`。推送版本標籤後，GitHub Actions 會核對兩份成品並建立包含兩個 ZIP 的 Release 草稿。確認後可從 GitHub Releases 發布。
 
 [在本機打包兩個方案](docs/使用教學.md#打包兩個方案)會將兩個 ZIP 寫入 `build/releases/`。
 
