@@ -5,6 +5,7 @@
 """Back up, apply and reload a PIME Bopomofo table using Python and Win32."""
 
 import argparse
+from codecs import BOM_UTF8
 import ctypes
 from ctypes import wintypes
 from datetime import datetime
@@ -147,7 +148,7 @@ class PhoneticSettings:
                 self.path, self.before = legacy, previous
         # 1.3 uses the shipped file only when there is no personal file.
         self.data = _parse_config(self.before or (install_dir / CONFIG_DEFAULT).read_bytes())
-        self.changed = (not self.before or self.before.startswith(b"\xef\xbb\xbf")
+        self.changed = (not self.before or self.before.startswith(BOM_UTF8)
                         or not _settings_match(self.data))
         self.data.update(PHONETIC_SETTINGS)
 
@@ -231,6 +232,10 @@ def apply_operation(record_path, expected_target, replace_callback=None):
     if sha256_bytes(payload) != record["source_sha256"]:
         raise ApplyError("來源碼表在備份後已改變，停止套用。")
     validate_table_bytes(payload, for_install=True)
+    # PIME reads plain UTF-8. Keep the original source and backup byte-for-byte.
+    if payload.startswith(BOM_UTF8):
+        payload = payload[len(BOM_UTF8):]
+    installed_hash = sha256_bytes(payload)
     backup = record["backup"]
     original = Path(backup).read_bytes() if backup is not None else None
     if (sha256_bytes(original) if original is not None else None) != record["target_sha256_before"]:
@@ -249,7 +254,7 @@ def apply_operation(record_path, expected_target, replace_callback=None):
             stream.write(payload)
             stream.flush()
             os.fsync(stream.fileno())
-        if sha256_bytes(incoming.read_bytes()) != record["source_sha256"]:
+        if sha256_bytes(incoming.read_bytes()) != installed_hash:
             raise ApplyError("待替換檔核對失敗。")
         if _read_optional(target) != original:
             raise ApplyError("替換前偵測到其他程式改動原碼表，已停止。")
@@ -263,7 +268,7 @@ def apply_operation(record_path, expected_target, replace_callback=None):
             if original is None:
                 raise
             current = sha256_bytes(target.read_bytes()) if target.exists() else None
-            if current == record["source_sha256"]:
+            if current == installed_hash:
                 record["native_replace_note"] = str(exc)
             elif current == record["target_sha256_before"]:
                 raise
@@ -284,10 +289,10 @@ def apply_operation(record_path, expected_target, replace_callback=None):
             else:
                 record["status"] = "restore_required"
                 raise ApplyError("替換失敗且目標內容不明，已保留所有備份：{}".format(backup)) from exc
-        if sha256_bytes(target.read_bytes()) != record["source_sha256"]:
+        if sha256_bytes(target.read_bytes()) != installed_hash:
             raise ApplyError("替換後碼表核對失敗。")
         record.update(status="applied", applied_at=datetime.now().astimezone().isoformat(),
-                      installed_sha256=record["source_sha256"])
+                      installed_sha256=installed_hash)
         if native_backup.exists():
             if sha256_bytes(native_backup.read_bytes()) != record["target_sha256_before"]:
                 raise ApplyError("碼表已套用，但安裝目錄內的額外備份核對失敗。")
@@ -402,6 +407,8 @@ def main(argv=None):
     settings = PhoneticSettings(install_dir)
     print("PIME：{}".format(install_dir), flush=True)
     print("碼表：{}（{} 組讀音，{} 個碼字配對）".format(source, summary["readings"], summary["pairs"]), flush=True)
+    if payload.startswith(BOM_UTF8):
+        print("寫入 PIME 時會移除 UTF-8 BOM，來源檔保持原樣。", flush=True)
     print("ㄅ半注音{}選用傳統注音，關閉聯想排序與輸出後的聯想提示。".format(
         "將" if settings.changed else "已"), flush=True)
     if args.dry_run:
@@ -424,14 +431,14 @@ def main(argv=None):
                 raise
             print("替換 Program Files 需要管理員權限，請允許 Windows 的 UAC 提示。", flush=True)
             record = elevate_worker(record_path, install_dir)
-        if sha256_bytes(target.read_bytes()) != record["source_sha256"]:
+        if sha256_bytes(target.read_bytes()) != record["installed_sha256"]:
             raise ApplyError("管理員操作後碼表雜湊不符。")
         settings.apply()
         record["settings"]["status"] = "changed" if settings.changed else "unchanged"
         _write_json(record_path, record)
         print("碼表與設定已套用。正在重新載入 PIME…", flush=True)
         record["restart"] = restart_and_verify(install_dir, record["summary"]["pairs"])
-        if sha256_bytes(target.read_bytes()) != record["source_sha256"]:
+        if sha256_bytes(target.read_bytes()) != record["installed_sha256"]:
             raise ApplyError("重啟期間碼表已改變，請重新套用。")
         settings.verify_after_restart()
         record["settings"]["verified"] = True

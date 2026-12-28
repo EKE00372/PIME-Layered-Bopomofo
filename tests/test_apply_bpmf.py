@@ -158,6 +158,27 @@ class ApplyTransactionTests(unittest.TestCase):
         self.assertEqual(self.state(path)["status"], "apply_failed")
         self.assertEqual(list(self.target.parent.iterdir()), [self.target])
 
+    def test_change_to_source_bom_after_backup_is_detected(self):
+        self.source.write_bytes(b"\xef\xbb\xbf" + self.new)
+        path, _ = self.prepare()
+        self.source.write_bytes(self.new)
+        with self.assertRaisesRegex(tool.ApplyError, "來源碼表"):
+            tool.apply_operation(path, self.target, self.fake_replace)
+        self.assertEqual(self.target.read_bytes(), self.old)
+
+    def test_install_strips_only_leading_bom_and_keeps_backups_intact(self):
+        incoming = payload(["新", "\ufeff"])
+        bom = b"\xef\xbb\xbf"
+        self.source.write_bytes(bom + incoming)
+        self.target.write_bytes(bom + self.old)
+        path, _ = self.prepare()
+        result = tool.apply_operation(path, self.target, self.fake_replace)
+        self.assertEqual(self.target.read_bytes(), incoming)
+        self.assertEqual(self.source.read_bytes(), bom + incoming)
+        self.assertEqual(Path(result["backup"]).read_bytes(), bom + self.old)
+        self.assertEqual(result["source_sha256"], hashlib.sha256(bom + incoming).hexdigest())
+        self.assertEqual(result["installed_sha256"], hashlib.sha256(incoming).hexdigest())
+
     def test_changed_source_is_not_applied(self):
         record_path, record = self.prepare()
         self.source.write_bytes(payload(["\u6539"]))

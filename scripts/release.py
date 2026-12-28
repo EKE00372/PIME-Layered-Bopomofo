@@ -253,7 +253,7 @@ def bundle_readme(release, manifest):
 
 若找不到 PIME，請在解壓資料夾開啟 cmd，執行 `apply-bpmf.cmd --install-dir "PIME 安裝資料夾"`。請將引號內的文字換成含有 `PIMELauncher.exe` 的完整資料夾路徑。
 
-每次套用都會在 `backups/` 建立子資料夾，存放操作紀錄 `apply-record.json` 及現有檔案的備份。即使原碼表損壞也會原樣備份為 `bpmf.before.json`，缺檔時直接建立新碼表。已有個人設定時另存 `config.before.json`。
+每次套用都會在 `backups/` 建立子資料夾，存放操作紀錄 `apply-record.json` 及現有檔案的備份。即使原碼表損壞也會原樣備份為 `bpmf.before.json`，缺檔時直接建立新碼表。已有個人設定時另存 `config.before.json`。若來源檔帶有 UTF-8 BOM，僅在寫入 PIME 時移除。
 
 `SHA256SUMS` 可核對碼表，`data/release-{profile}.json` 記錄發布資訊。
 

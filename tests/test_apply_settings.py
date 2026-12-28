@@ -130,6 +130,25 @@ class ApplySettingsTests(unittest.TestCase):
         self.replace.assert_not_called()
         self.restart.assert_not_called()
 
+    def test_missing_table_and_bom_source_after_restart(self):
+        self.table.unlink()
+        expected = self.source.read_bytes()
+        self.source.write_bytes(b"\xef\xbb\xbf" + expected)
+        self.config.parent.mkdir(parents=True)
+        self.config.write_bytes(self.defaults.read_bytes())
+        self.assertEqual(self.apply("--dry-run"), 0)
+        self.assertFalse(self.table.exists())
+        self.assertFalse((self.root / "backups").exists())
+        self.assertEqual(self.apply(), 0)
+        self.assertEqual(self.table.read_bytes(), expected)
+        self.assertEqual((self.backup_dir() / "config.before.json").read_bytes(), self.defaults.read_bytes())
+        record = json.loads((self.backup_dir() / "apply-record.json").read_bytes())
+        self.assertEqual(record["status"], "completed")
+        self.assertIsNone(record["backup"])
+        self.assertNotEqual(record["source_sha256"], record["installed_sha256"])
+        self.replace.assert_not_called()
+        self.restart.assert_called_once()
+
     def test_worker_reads_operation_record_once(self):
         record, _ = tool.prepare_operation(self.source, self.table, self.root / "backups")
         with mock.patch.object(Path, "read_text", autospec=True, side_effect=Path.read_text) as read:
