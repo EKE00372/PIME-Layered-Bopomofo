@@ -251,6 +251,8 @@ def bundle_readme(release, manifest):
 2. 關閉 ㄅ半注音設定視窗，把 ZIP 解壓到可寫入的資料夾，雙擊 `apply-bpmf.cmd` 套用 `{filename}`。
 3. 腳本會自動選用「傳統注音」，關閉「優先以聯想字詞排序候選清單」及「中文模式下輸出字串後顯示聯想字詞」，保留其他設定。待 PIME 重啟並顯示「ㄅ半注音後台已就緒」即完成。
 
+若找不到 PIME，請在解壓資料夾開啟 cmd，執行 `apply-bpmf.cmd --install-dir "PIME 安裝資料夾"`。請將引號內的文字換成含有 `PIMELauncher.exe` 的完整資料夾路徑。
+
 套用前會將原碼表 `bpmf.before.json`、既有的個人設定 `config.before.json` 和操作紀錄 `apply-record.json` 存到 `backups/` 的同一個子資料夾。首次建立個人設定時沒有舊設定檔可備份。
 
 `SHA256SUMS` 可核對碼表，`data/release-{profile}.json` 記錄發布資訊。
