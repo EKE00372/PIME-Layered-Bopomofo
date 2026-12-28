@@ -49,7 +49,7 @@ class ReleaseTests(unittest.TestCase):
             filename = f"bpmf-{profile}.json"
             with self.subTest(filename=filename):
                 payload = (ROOT / filename).read_bytes()
-                summary = apply_bpmf.validate_table_bytes(payload)
+                summary = apply_bpmf.validate_table_bytes(payload, for_install=True)
                 metadata = json.loads((ROOT / "data" / f"release-{profile}.json").read_bytes())
                 for key in ("readings", "pairs", "unique_candidates"):
                     self.assertEqual(summary[key], metadata["summary"][key])

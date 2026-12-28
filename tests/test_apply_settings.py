@@ -138,6 +138,28 @@ class ApplySettingsTests(unittest.TestCase):
         self.assertEqual(self.table.read_bytes(), self.source.read_bytes())
         self.restart.assert_not_called()
 
+    def test_worker_can_create_missing_table_but_only_at_install_path(self):
+        self.table.unlink()
+        other = self.root / "wrong.json"
+        wrong, _ = tool.prepare_operation(self.source, other, self.root / "backups")
+        with self.assertRaisesRegex(tool.ApplyError, "目標"):
+            self.apply("--worker", str(wrong))
+        self.assertFalse(other.exists())
+        self.assertFalse(self.table.exists())
+        correct, _ = tool.prepare_operation(self.source, self.table, self.root / "backups")
+        self.assertEqual(self.apply("--worker", str(correct)), 0)
+        self.assertEqual(self.table.read_bytes(), self.source.read_bytes())
+        self.assertFalse(self.config.exists())
+        self.restart.assert_not_called()
+
+    def test_missing_table_without_bopomofo_component_is_not_an_install(self):
+        self.table.unlink()
+        self.defaults.unlink()
+        with self.assertRaisesRegex(tool.ApplyError, "注音組件"):
+            self.apply()
+        self.assertFalse(self.table.exists())
+        self.assertFalse((self.root / "backups").exists())
+
     def test_bad_settings_stop_before_replacing_table(self):
         self.config.parent.mkdir(parents=True)
         self.config.write_bytes(b"{broken")

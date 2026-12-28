@@ -24,6 +24,9 @@ sys.path.insert(0, str(ROOT / "scripts"))
 from restart_pime import restart_and_verify, running_installation
 
 TABLE_RELATIVE = Path("python/cinbase/json/bpmf.json")
+# PIME's traditional table layout is independent of the file being repaired.
+BPMF_KEYS = dict(zip("1qaz2wsxedcrfv5tgbyhnujm8ik,9ol.0p;/-6347",
+                     "ㄅㄆㄇㄈㄉㄊㄋㄌㄍㄎㄏㄐㄑㄒㄓㄔㄕㄖㄗㄘㄙㄧㄨㄩㄚㄛㄜㄝㄞㄟㄠㄡㄢㄣㄤㄥㄦˊˇˋ˙"))
 CONFIG_RELATIVE = Path("PIME/chephonetic/config.json")
 CONFIG_DEFAULT = Path("python/input_methods/chephonetic/config/config.json")
 PHONETIC_SETTINGS = {"selCinType": 2, "sortByPhrase": False, "showPhrase": False}
@@ -42,7 +45,7 @@ def sha256_bytes(payload):
     return hashlib.sha256(payload).hexdigest()
 
 
-def validate_table_bytes(payload):
+def validate_table_bytes(payload, *, for_install=False):
     """Validate the complete runtime table before creating any backup or file."""
     try:
         table = json.loads(payload.decode("utf-8-sig"))
@@ -59,6 +62,8 @@ def validate_table_bytes(payload):
     if not all(isinstance(key, str) and len(key) == 1 and isinstance(value, str)
                for key, value in keynames.items()):
         raise ApplyError("碼表鍵名格式不正確。")
+    if for_install and (keynames != BPMF_KEYS or table["selkey"] != "123456789"):
+        raise ApplyError("來源碼表的注音鍵名或選字鍵與 PIME 傳統注音不符。")
     pairs, characters = 0, set()
     for key, values in definitions.items():
         if (not isinstance(key, str) or not 1 <= len(key) <= 4
@@ -179,33 +184,22 @@ def _backup_file(path, payload):
     return digest
 
 
-def _compatible_tables(source_payload, target_payload):
-    summary = validate_table_bytes(source_payload)
-    try:
-        old = json.loads(target_payload.decode("utf-8-sig"))
-        new = json.loads(source_payload.decode("utf-8-sig"))
-        if old["keynames"] != new["keynames"] or old["selkey"] != new["selkey"]:
-            raise ApplyError("新舊碼表的注音鍵名或選字鍵不同，停止套用。")
-    except (KeyError, TypeError, ValueError, UnicodeError) as exc:
-        raise ApplyError("目前安裝的碼表格式不相容。") from exc
-    return summary
-
-
 def prepare_operation(source, target, backup_root, settings=None):
-    """Save an immutable snapshot of the current table, even on repeated applies."""
-    source, target = Path(source).resolve(strict=True), Path(target).resolve(strict=True)
-    payload, before = source.read_bytes(), target.read_bytes()
-    summary = _compatible_tables(payload, before)
+    """Preserve existing bytes even if the installed table cannot be parsed."""
+    source = Path(source).resolve(strict=True)
+    target = Path(target).absolute()
+    payload = source.read_bytes()
+    summary = validate_table_bytes(payload, for_install=True)
+    before = _read_optional(target)
     operation = datetime.now().astimezone().strftime("%Y%m%d-%H%M%S-%f") + "-" + uuid.uuid4().hex[:8]
     operation_dir = Path(backup_root).resolve() / operation
     operation_dir.mkdir(parents=True, exist_ok=False)
-    backup = operation_dir / "bpmf.before.json"
-    before_hash = _backup_file(backup, before)
+    backup = operation_dir / "bpmf.before.json" if before is not None else None
     record = {
         "created_at": datetime.now().astimezone().isoformat(),
-        "source": str(source), "target": str(target), "backup": str(backup),
+        "source": str(source), "target": str(target), "backup": str(backup) if backup else None,
         "source_sha256": sha256_bytes(payload),
-        "target_sha256_before": before_hash,
+        "target_sha256_before": _backup_file(backup, before) if backup else None,
         "summary": summary, "status": "prepared",
     }
     if settings is not None:
@@ -236,12 +230,12 @@ def apply_operation(record_path, expected_target, replace_callback=None):
     payload = Path(record["source"]).read_bytes()
     if sha256_bytes(payload) != record["source_sha256"]:
         raise ApplyError("來源碼表在備份後已改變，停止套用。")
-    validate_table_bytes(payload)
-    backup = Path(record["backup"])
-    original = backup.read_bytes()
-    if sha256_bytes(original) != record["target_sha256_before"]:
+    validate_table_bytes(payload, for_install=True)
+    backup = record["backup"]
+    original = Path(backup).read_bytes() if backup is not None else None
+    if (sha256_bytes(original) if original is not None else None) != record["target_sha256_before"]:
         raise ApplyError("原碼表備份核對失敗，停止套用。")
-    if sha256_bytes(target.read_bytes()) != record["target_sha256_before"]:
+    if _read_optional(target) != original:
         raise ApplyError("安裝目錄的碼表在備份後已改變，停止覆寫。")
     incoming = target.with_name(target.name + ".apply-" + record_path.parent.name + ".tmp")
     native_backup = target.with_name(target.name + ".before-" + record_path.parent.name + ".bak")
@@ -257,11 +251,17 @@ def apply_operation(record_path, expected_target, replace_callback=None):
             os.fsync(stream.fileno())
         if sha256_bytes(incoming.read_bytes()) != record["source_sha256"]:
             raise ApplyError("待替換檔核對失敗。")
-        if sha256_bytes(target.read_bytes()) != record["target_sha256_before"]:
+        if _read_optional(target) != original:
             raise ApplyError("替換前偵測到其他程式改動原碼表，已停止。")
         try:
-            replace_callback(target, incoming, native_backup)
+            if original is None:
+                # On Windows rename fails if a file appeared after the last check.
+                os.rename(incoming, target)
+            else:
+                replace_callback(target, incoming, native_backup)
         except OSError as exc:
+            if original is None:
+                raise
             current = sha256_bytes(target.read_bytes()) if target.exists() else None
             if current == record["source_sha256"]:
                 record["native_replace_note"] = str(exc)
@@ -330,9 +330,10 @@ def detect_install(explicit=None):
             if os.environ.get(variable):
                 candidates.append(Path(os.environ[variable]) / "PIME")
     for candidate in candidates:
-        if (candidate / "PIMELauncher.exe").is_file() and (candidate / TABLE_RELATIVE).is_file():
+        if ((candidate / "PIMELauncher.exe").is_file() and (candidate / CONFIG_DEFAULT).is_file()
+                and (candidate / TABLE_RELATIVE.parent).is_dir()):
             return candidate.resolve()
-    raise ApplyError("找不到已安裝的 PIME。可使用 --install-dir 指定安裝目錄。")
+    raise ApplyError("找不到含注音組件的 PIME。請確認安裝位置或使用 --install-dir 指定。")
 
 
 def elevate_worker(record_path, install_dir):
@@ -389,22 +390,30 @@ def main(argv=None):
     if os.name != "nt":
         raise ApplyError("本工具只能在 Windows 執行。")
     install_dir = detect_install(args.install_dir)
-    target = (install_dir / TABLE_RELATIVE).resolve(strict=True)
+    target = install_dir / TABLE_RELATIVE
+    if target.is_symlink() or target.parent.resolve(strict=True) != target.parent:
+        raise ApplyError("PIME 碼表路徑已重新導向，停止套用。")
     if args.worker:
         apply_operation(args.worker.resolve(strict=True), expected_target=target)
         return 0
     source = args.source.resolve(strict=True)
-    summary = _compatible_tables(source.read_bytes(), target.read_bytes())
+    payload = source.read_bytes()
+    summary = validate_table_bytes(payload, for_install=True)
     settings = PhoneticSettings(install_dir)
     print("PIME：{}".format(install_dir), flush=True)
     print("碼表：{}（{} 組讀音，{} 個碼字配對）".format(source, summary["readings"], summary["pairs"]), flush=True)
     print("ㄅ半注音{}選用傳統注音，關閉聯想排序與輸出後的聯想提示。".format(
         "將" if settings.changed else "已"), flush=True)
     if args.dry_run:
+        if _read_optional(target) is None:
+            print("安裝目錄缺少 bpmf.json，套用時會建立新碼表。", flush=True)
         print("檢查通過。未建立備份、未替換檔案、未重啟 PIME。", flush=True)
         return 0
     record_path, record = prepare_operation(source, target, ROOT / "backups", settings)
-    print("原碼表已備份：{}".format(record["backup"]), flush=True)
+    if record["backup"] is None:
+        print("安裝目錄缺少 bpmf.json，將直接建立新碼表。", flush=True)
+    else:
+        print("原碼表已備份：{}".format(record["backup"]), flush=True)
     if "backup" in record["settings"]:
         print("原設定已備份：{}".format(record["settings"]["backup"]), flush=True)
     try:

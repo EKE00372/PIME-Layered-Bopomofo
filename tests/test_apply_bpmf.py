@@ -24,7 +24,7 @@ spec.loader.exec_module(tool)
 def payload(chars):
     return json.dumps({
         "ename": "UnitTest", "cname": "Unit test", "selkey": "123456789",
-        "keynames": {"u": "\u3127", "4": "\u02cb"},
+        "keynames": tool.BPMF_KEYS,
         "cincount": {"cjk": len(chars), "totalchardefs": len(chars)},
         "chardefs": {"u4": chars}, "dupchardefs": {}, "privateuse": {}
     }, ensure_ascii=False).encode("utf-8")
@@ -103,6 +103,60 @@ class ApplyTransactionTests(unittest.TestCase):
         replace.assert_not_called()
         self.assertEqual(self.target.read_bytes(), changed)
         self.assertEqual(Path(record["backup"]).read_bytes(), self.old)
+
+    def test_original_bytes_are_preserved_without_parsing_them(self):
+        for damaged in (b"", b"\xff\x80", b"{", b'{"keynames": {}, "selkey": "0"}'):
+            with self.subTest(damaged=damaged):
+                self.target.write_bytes(damaged)
+                path, record = self.prepare()
+                result = tool.apply_operation(path, self.target, self.fake_replace)
+                self.assertEqual(Path(record["backup"]).read_bytes(), damaged)
+                self.assertEqual(Path(result["in_place_backup"]).read_bytes(), damaged)
+                self.assertEqual(self.target.read_bytes(), self.new)
+
+    def test_missing_target_does_not_relax_source_checks(self):
+        self.target.unlink()
+        for update in ({"selkey": "1234567890"}, {"keynames": dict(tool.BPMF_KEYS, u="A")}):
+            with self.subTest(field=next(iter(update))):
+                self.source.write_bytes(json.dumps(dict(json.loads(self.new), **update)).encode())
+                with self.assertRaisesRegex(tool.ApplyError, "注音鍵名或選字鍵"):
+                    self.prepare()
+        self.assertFalse(self.target.exists())
+        self.assertFalse(self.backups.exists())
+
+    def test_missing_target_is_created_without_an_empty_backup(self):
+        self.target.unlink()
+        path, record = self.prepare()
+        self.assertIsNone(record["backup"])
+        self.assertIsNone(record["target_sha256_before"])
+        self.assertFalse((path.parent / "bpmf.before.json").exists())
+        result = tool.apply_operation(path, self.target)
+        self.assertNotIn("in_place_backup", result)
+        self.assertEqual(self.target.read_bytes(), self.new)
+
+    def test_target_created_after_preparation_is_preserved(self):
+        self.target.unlink()
+        path, _ = self.prepare()
+        self.target.write_bytes(b"other process")
+        with self.assertRaises(tool.ApplyError):
+            tool.apply_operation(path, self.target)
+        self.assertEqual(self.target.read_bytes(), b"other process")
+
+    @unittest.skipUnless(os.name == "nt", "Windows rename must not overwrite")
+    def test_file_created_during_rename_is_preserved(self):
+        self.target.unlink()
+        path, _ = self.prepare()
+        rename = os.rename
+
+        def race(source, target):
+            target.write_bytes(b"other process")
+            rename(source, target)
+
+        with mock.patch.object(os, "rename", side_effect=race), self.assertRaises(FileExistsError):
+            tool.apply_operation(path, self.target)
+        self.assertEqual(self.target.read_bytes(), b"other process")
+        self.assertEqual(self.state(path)["status"], "apply_failed")
+        self.assertEqual(list(self.target.parent.iterdir()), [self.target])
 
     def test_changed_source_is_not_applied(self):
         record_path, record = self.prepare()
