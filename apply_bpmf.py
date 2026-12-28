@@ -385,15 +385,42 @@ def elevate_worker(record_path, install_dir):
         kernel.CloseHandle(info.hProcess)
 
 
+def choose_table(default):
+    print("PIME Layered Bopomofo\n")
+    print("  1. 541權重排序方案（預設，盡量保留傳統注音的選字位置）")
+    print("  2. 小麥注音排序方案（依同音單字分數排序）")
+    print("  0. 取消\n")
+    while True:
+        try:
+            choice = input("請選擇碼表，按 Enter 確認 [1]：").strip()
+        except (EOFError, KeyboardInterrupt):
+            return None
+        if choice in ("", "1"):
+            return default
+        if choice == "2":
+            return ROOT / "bpmf-mcbopomofo.json"
+        if choice == "0":
+            return None
+        print("請輸入 1、2 或 0。")
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description="備份並套用碼表，選用傳統注音、關閉兩項聯想功能，再重啟 PIME。")
-    parser.add_argument("--source", type=Path, default=ROOT / "bpmf-541.json")
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument("--source", type=Path, default=ROOT / "bpmf-541.json",
+                           help="指定碼表或備份檔，預設使用 541。")
+    selection.add_argument("--menu", action="store_true", help="顯示碼表選單。")
     parser.add_argument("--install-dir", type=Path)
     parser.add_argument("--dry-run", action="store_true", help="只檢查碼表、安裝位置及個人設定，不修改檔案或重啟。")
     parser.add_argument("--worker", type=Path, help=argparse.SUPPRESS)
     args = parser.parse_args(argv)
     if os.name != "nt":
         raise ApplyError("本工具只能在 Windows 執行。")
+    if args.menu and not args.worker:
+        args.source = choose_table(args.source)
+        if args.source is None:
+            print("已取消，未變更任何檔案。")
+            return 0
     install_dir = detect_install(args.install_dir)
     target = install_dir / TABLE_RELATIVE
     if target.is_symlink() or target.parent.resolve(strict=True) != target.parent:

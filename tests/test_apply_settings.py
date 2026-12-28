@@ -58,6 +58,45 @@ class ApplySettingsTests(unittest.TestCase):
         operation, = (self.root / "backups").iterdir()
         return operation
 
+    def test_menu_enter_and_one_select_541(self):
+        for choice in ("", "1"):
+            with self.subTest(choice=choice), mock.patch("builtins.input", return_value=choice):
+                with mock.patch.object(tool, "validate_table_bytes", wraps=tool.validate_table_bytes) as validate:
+                    self.assertEqual(self.apply("--menu", "--dry-run"), 0)
+                    validate.assert_called_once_with(self.source.read_bytes(), for_install=True)
+        self.assertFalse((self.root / "backups").exists())
+        self.restart.assert_not_called()
+
+    def test_menu_retries_then_installs_mcbopomofo_with_backup(self):
+        other = self.root / "bpmf-mcbopomofo.json"
+        other.write_bytes((ROOT / other.name).read_bytes())
+        with mock.patch("builtins.input", side_effect=["x", "2"]) as prompt:
+            self.assertEqual(self.apply("--menu"), 0)
+        self.assertEqual(prompt.call_count, 2)
+        self.assertEqual(self.table.read_bytes(), other.read_bytes())
+        self.assertEqual((self.backup_dir() / "bpmf.before.json").read_bytes(), self.old_table)
+        record = json.loads((self.backup_dir() / "apply-record.json").read_bytes())
+        self.assertEqual(Path(record["source"]), other)
+        self.restart.assert_called_once()
+
+    def test_cancel_or_closed_input_leaves_installation_untouched(self):
+        for choice in ("0", EOFError(), KeyboardInterrupt()):
+            with self.subTest(choice=choice), mock.patch("builtins.input", side_effect=[choice]):
+                with mock.patch.object(tool, "detect_install") as detect:
+                    self.assertEqual(self.apply("--menu"), 0)
+                    detect.assert_not_called()
+        self.assertFalse((self.root / "backups").exists())
+        self.assertFalse(self.config.exists())
+        self.assertEqual(self.table.read_bytes(), self.old_table)
+        self.elevate.assert_not_called()
+        self.restart.assert_not_called()
+
+    def test_menu_cannot_override_explicit_source(self):
+        with mock.patch("sys.stderr"), self.assertRaises(SystemExit) as error:
+            self.apply("--menu", "--source", str(self.source))
+        self.assertEqual(error.exception.code, 2)
+        self.assertFalse((self.root / "backups").exists())
+
     def test_first_use_preserves_shipped_defaults(self):
         self.assertEqual(self.apply(), 0)
         self.assertEqual(json.loads(self.config.read_bytes()), dict(self.factory, **REQUIRED))

@@ -45,11 +45,12 @@ class LauncherTests(unittest.TestCase):
         script, *received, executable = json.loads(result.stdout)
         self.assertEqual(Path(script).resolve(), self.root / "apply_bpmf.py")
         self.assertEqual(Path(executable).resolve(), self.python)
-        self.assertEqual(received, list(args))
+        self.assertEqual(received, list(args) if args else ["--menu"])
 
     def test_explicit_directory_after_other_options_preserves_arguments(self):
         self.run_launcher("--source", "測試 & 1!.json", "--dry-run", "--install-dir", str(self.install))
         self.run_launcher("--install-dir=" + str(self.install), "--dry-run")
+        self.run_launcher("--menu", "--dry-run", "--install-dir", str(self.install))
 
     def test_stale_registry_entry_without_launcher_is_skipped(self):
         stale = self.root / "stale"

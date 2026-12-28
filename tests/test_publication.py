@@ -81,22 +81,29 @@ class ReleaseTests(unittest.TestCase):
                         self.assertFalse(0xE000 <= code <= 0xF8FF or 0xF0000 <= code <= 0xFFFFD
                                          or 0x100000 <= code <= 0x10FFFD)
 
-    def test_release_bundles_select_their_included_table(self):
+    def test_single_bundle_contains_both_tables_and_unmodified_apply_scripts(self):
         with tempfile.TemporaryDirectory(prefix="pime-package-test-") as directory:
             output = Path(directory)
             release.package_releases(output)
-            for profile in ("541", "mcbopomofo"):
-                filename = f"bpmf-{profile}.json"
-                with self.subTest(profile=profile), ZipFile(
-                    output / f"PIME-Layered-Bopomofo-{profile}.zip"
-                ) as bundle:
-                    self.assertIsNone(bundle.testzip())
-                    self.assertEqual(bundle.read(filename), (ROOT / filename).read_bytes())
-                    self.assertIn(
-                        f'default=ROOT / "{filename}"'.encode("ascii"),
-                        bundle.read("apply_bpmf.py"),
-                    )
-                    self.assertIn("scripts/restart_pime.py", bundle.namelist())
+            path = output / "PIME-Layered-Bopomofo.zip"
+            self.assertEqual(list(output.iterdir()), [path])
+            with ZipFile(path) as bundle:
+                self.assertIsNone(bundle.testzip())
+                unchanged = [
+                    "apply_bpmf.py", "scripts/restart_pime.py", "LICENSE",
+                    "bpmf-541.json", "bpmf-mcbopomofo.json",
+                    "data/release-541.json", "data/release-mcbopomofo.json",
+                ]
+                self.assertCountEqual(bundle.namelist(), [*unchanged, "apply-bpmf.cmd", "README.md", "SHA256SUMS"])
+                for name in unchanged:
+                    with self.subTest(name=name):
+                        self.assertEqual(bundle.read(name), (ROOT / name).read_bytes())
+                launcher = (ROOT / "apply-bpmf.cmd").read_text(encoding="utf-8").replace("\n", "\r\n")
+                self.assertEqual(bundle.read("apply-bpmf.cmd"), launcher.encode("utf-8"))
+                self.assertEqual(bundle.read("SHA256SUMS").decode("ascii"), (ROOT / "data/SHA256SUMS").read_text())
+                readme = bundle.read("README.md").decode("utf-8")
+                for name in ("bpmf-541.json", "bpmf-mcbopomofo.json", "apply-bpmf.cmd"):
+                    self.assertIn(name, readme)
 
 
 class Response(io.BytesIO):

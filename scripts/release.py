@@ -31,7 +31,7 @@ CHECKSUMS = ROOT / "data/SHA256SUMS"
 TABLES = {profile: ROOT / f"bpmf-{profile}.json" for profile in PROFILES}
 RECORDS = {profile: ROOT / f"data/release-{profile}.json" for profile in PROFILES}
 REPORT_DIR = ROOT / "build/diffs"
-DEFAULT_APPLY_SOURCE = b'default=ROOT / "bpmf-541.json"'
+BUNDLE_NAME = "PIME-Layered-Bopomofo.zip"
 
 
 def artifact_info(profile, payload):
@@ -238,101 +238,77 @@ def refresh_releases(cache, download, selections=None):
     publish_with_reports(originals, updates)
 
 
-def bundle_readme(release, manifest):
-    profile = release["profile"]
-    filename = release["table"]["path"]
-    if profile == "541":
-        sorting_source = (
-            "書面、口語、新聞的權重分別為 50%、40%、10%。"
-            "[國教院通用詞頻表](https://coct.naer.edu.tw/page.jsp?ID=41) · "
-            "[教育部讀音資料](https://language.moe.gov.tw/001/Upload/Files/site_content/M0001/"
-            "respub/dict_concised_download.html)"
-        )
-    else:
-        revision = manifest["sources"]["mcbopomofo_web"]["revision"]
-        sorting_source = (
-            "候選依小麥注音的同音單字分數排序。"
-            f"[McBopomofoWeb 語言模型](https://github.com/openvanilla/McBopomofoWeb/blob/"
-            f"{revision}/src/McBopomofo/WebData.ts)"
-        )
+def bundle_readme(manifest):
+    revision = manifest["sources"]["mcbopomofo_web"]["revision"]
     pinned_pime = f"https://github.com/EasyIME/PIME/tree/{manifest['pime_revision']}/python/cinbase/json"
-    return f"""# {release['name']}
+    return f"""# PIME Layered Bopomofo
 
 適用於 PIME `1.3.0` 及 `2.0.0-beta4` 至 `2.0.0-beta6` 的 ㄅ半注音。`apply-bpmf.cmd` 會優先使用 PIME 內附的 Python。
 
 1. 安裝 PIME 時勾選「注音」組件。升級 PIME 後，請重新套用碼表。
-2. 關閉 ㄅ半注音設定視窗，把 ZIP 解壓到可寫入的資料夾，雙擊 `apply-bpmf.cmd` 套用 `{filename}`。
-3. 腳本會自動選用「傳統注音」，關閉「優先以聯想字詞排序候選清單」及「中文模式下輸出字串後顯示聯想字詞」，保留其他設定。待 PIME 重啟並顯示「ㄅ半注音後台已就緒」即完成。
+2. 把整份 ZIP 解壓到可寫入的資料夾。關閉 ㄅ半注音設定視窗，雙擊 `apply-bpmf.cmd`。
+3. 輸入選項後按 Enter。兩份碼表收錄相同的字與讀音，選字順序不同。
+   - `1` 或直接按 Enter 套用 **541權重排序方案**（`bpmf-541.json`），盡量保留傳統注音的選字位置。
+   - `2` 套用 **小麥注音排序方案**（`bpmf-mcbopomofo.json`），優先按同音單字分數排列。
+   - `0` 取消，不更動檔案。
+4. 腳本會自動選用「傳統注音」，關閉「優先以聯想字詞排序候選清單」及「中文模式下輸出字串後顯示聯想字詞」，保留其他設定。待 PIME 重啟並顯示「ㄅ半注音後台已就緒」即完成。
 
-若找不到 PIME，請在解壓資料夾開啟 cmd，執行 `apply-bpmf.cmd --install-dir "PIME 安裝資料夾"`。請將引號內的文字換成含有 `PIMELauncher.exe` 的完整資料夾路徑。
+若找不到 PIME，請在解壓資料夾開啟 cmd，執行 `apply-bpmf.cmd --menu --install-dir "PIME 安裝資料夾"`。請將引號內的文字換成含有 `PIMELauncher.exe` 的完整資料夾路徑。
 
 每次套用都會在 `backups/` 建立子資料夾，存放操作紀錄 `apply-record.json` 及現有檔案的備份。即使原碼表損壞也會原樣備份為 `bpmf.before.json`，缺檔時直接建立新碼表。已有個人設定時另存 `config.before.json`。若來源檔帶有 UTF-8 BOM，僅在寫入 PIME 時移除。
 
-`SHA256SUMS` 可核對碼表，`data/release-{profile}.json` 記錄發布資訊。
+請保留 `backups/` 以便復原。可用 `SHA256SUMS` 核對兩份碼表，`data/` 內有各方案的發布資訊。
 
 ## 資料來源與授權
 
 候選字取自 PIME 的傳統、泰瑞與中標注音。中標注音取材自數位發展部的 CNS11643 中文標準交換碼全字庫。[PIME 原始碼表]({pinned_pime}) · [全字庫](https://www.cns11643.gov.tw/)
 
-{sorting_source}
+- **541權重排序方案** 採用書面 50%、口語 40%、新聞 10%。[國教院通用詞頻表](https://coct.naer.edu.tw/page.jsp?ID=41) · [教育部讀音資料](https://language.moe.gov.tw/001/Upload/Files/site_content/M0001/respub/dict_concised_download.html)
+- **小麥注音排序方案** 採用 [McBopomofoWeb 語言模型](https://github.com/openvanilla/McBopomofoWeb/blob/{revision}/src/McBopomofo/WebData.ts)。
 
 備份、套用與重啟工具採 MIT。碼表資料依各來源的授權。[MIT 授權全文](LICENSE)
 """.encode("utf-8")
 
 
 def package_releases(output):
-    destinations = {p: output / f"PIME-Layered-Bopomofo-{p}.zip" for p in PROFILES}
-    originals = {path: existing_bytes(path) for path in destinations.values()}
+    destination = output / BUNDLE_NAME
+    original = existing_bytes(destination)
     manifest = json.loads(MANIFEST.read_bytes())
-    expected_checksums = CHECKSUMS.read_text(encoding="utf-8").splitlines(keepends=True)
+    checksums = CHECKSUMS.read_text(encoding="utf-8")
     launcher = (ROOT / "apply-bpmf.cmd").read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
-    apply = (ROOT / "apply_bpmf.py").read_bytes()
-    if apply.count(DEFAULT_APPLY_SOURCE) != 1:
-        raise ValueError("The default source in apply_bpmf.py has changed. Update the packager.")
-    common_files = {
+    files = {
         "apply-bpmf.cmd": launcher,
+        "apply_bpmf.py": (ROOT / "apply_bpmf.py").read_bytes(),
         "scripts/restart_pime.py": (ROOT / "scripts/restart_pime.py").read_bytes(),
         "LICENSE": (ROOT / "LICENSE").read_bytes(),
+        "README.md": bundle_readme(manifest),
+        "SHA256SUMS": checksums.encode("utf-8"),
     }
-    files_by_profile = {}
     actual_checksums = []
     for profile in PROFILES:
         payload = TABLES[profile].read_bytes()
         record = RECORDS[profile].read_bytes()
         release = json.loads(record)
         info = artifact_info(profile, payload)
-        summary = validate_table_bytes(payload)
+        summary = validate_table_bytes(payload, for_install=True)
         if (release["profile"] != profile or release["name"] != summary["name"]
                 or release["table"] != info or manifest["expected_table_sha256"][profile] != info["sha256"]):
             raise ValueError(f"The {profile} table and release manifests disagree.")
-        line = checksum_line(info)
-        actual_checksums.append(line)
-        files_by_profile[profile] = {
-            **common_files,
-            "apply_bpmf.py": apply.replace(
-                DEFAULT_APPLY_SOURCE, f'default=ROOT / "{info["path"]}"'.encode("ascii"), 1
-            ),
-            info["path"]: payload,
-            "README.md": bundle_readme(release, manifest),
-            "SHA256SUMS": line.encode("ascii"),
-            f"data/release-{profile}.json": record,
-        }
-    if actual_checksums != expected_checksums:
+        actual_checksums.append(checksum_line(info))
+        files[info["path"]] = payload
+        files[f"data/release-{profile}.json"] = record
+    if "".join(actual_checksums) != checksums:
         raise ValueError("SHA256SUMS differs from the published tables.")
 
-    bundles = {}
-    for profile, files in files_by_profile.items():
-        with BytesIO() as buffer:
-            with ZipFile(buffer, "w") as archive:
-                for name, content in sorted(files.items()):
-                    archive.writestr(ZipInfo(name), content, compress_type=ZIP_DEFLATED, compresslevel=9)
-            with ZipFile(buffer) as archive:
-                if archive.testzip() is not None:
-                    raise ValueError(f"Invalid ZIP for {profile}.")
-            bundles[destinations[profile]] = buffer.getvalue()
-    replace_release_files(originals, bundles)
-    for destination in bundles:
-        print(destination)
+    with BytesIO() as buffer:
+        with ZipFile(buffer, "w") as archive:
+            for name, content in sorted(files.items()):
+                archive.writestr(ZipInfo(name), content, compress_type=ZIP_DEFLATED, compresslevel=9)
+        with ZipFile(buffer) as archive:
+            if archive.testzip() is not None:
+                raise ValueError(f"Invalid ZIP: {destination}")
+        replace_release_files({destination: original}, {destination: buffer.getvalue()})
+    print(destination)
 
 
 def main(argv=None):
@@ -353,7 +329,7 @@ def main(argv=None):
     diff.add_argument("new", type=Path, help="New table JSON.")
     diff.add_argument("--output-dir", type=Path, default=REPORT_DIR,
                       help="Directory for the standalone comparison.html report.")
-    package = commands.add_parser("package", help="Verify published tables and create both ZIPs.")
+    package = commands.add_parser("package", help="Verify both tables and create a single ZIP.")
     package.add_argument("--output-dir", type=Path, default=ROOT / "build/releases")
     args = parser.parse_args(argv)
     if args.command == "refresh":

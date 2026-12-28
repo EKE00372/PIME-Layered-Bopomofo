@@ -62,25 +62,22 @@ class ReleaseRecoveryTests(unittest.TestCase):
         self.assertFalse(first.exists())
         self.assertEqual(second.read_bytes(), b"other writer")
 
-    def test_locked_second_zip_restores_or_removes_first_zip(self):
-        first, second = (self.root / f"PIME-Layered-Bopomofo-{p}.zip" for p in release.PROFILES)
-        second.write_bytes(b"previous second")
-        replace = Path.replace
+    def test_locked_zip_preserves_previous_bundle_and_cleans_up(self):
+        (self.root / release.BUNDLE_NAME).write_bytes(b"previous ZIP")
+        before = self.snapshot()
+        with mock.patch.object(Path, "replace", side_effect=PermissionError("locked")), \
+                self.assertRaises(PermissionError):
+            release.package_releases(self.root)
+        self.assertEqual(self.snapshot(), before)
 
-        def lock_second(source, destination):
-            if destination == second:
-                self.assertTrue(first.read_bytes().startswith(b"PK"))
-                raise PermissionError("second ZIP locked")
-            return replace(source, destination)
-
-        for exists in (False, True):
-            with self.subTest(first_exists=exists):
-                if exists:
-                    first.write_bytes(b"previous first")
-                before = self.snapshot()
-                with mock.patch.object(Path, "replace", lock_second), self.assertRaises(PermissionError):
-                    release.package_releases(self.root)
-                self.assertEqual(self.snapshot(), before)
+    def test_second_table_mismatch_keeps_previous_bundle(self):
+        (self.root / release.BUNDLE_NAME).write_bytes(b"previous ZIP")
+        other = self.root / "bpmf-mcbopomofo.json"
+        other.write_bytes(release.TABLES["541"].read_bytes())
+        before = self.snapshot()
+        with mock.patch.dict(release.TABLES, mcbopomofo=other), self.assertRaisesRegex(ValueError, "mcbopomofo"):
+            release.package_releases(self.root)
+        self.assertEqual(self.snapshot(), before)
 
     def test_failed_restore_keeps_recovery_copy_and_restores_other_files(self):
         first, second, third = (self.root / name for name in ("a", "b", "c"))
@@ -104,8 +101,8 @@ class ReleaseRecoveryTests(unittest.TestCase):
         self.assertEqual(len(backups), 1)
         self.assertIn(str(backups[0]), str(error.exception))
 
-    def test_refresh_from_manifest_only_rebuilds_both_packages(self):
-        # Stand in for the large corpus. Exercise real release metadata, reports and ZIPs.
+    def test_refresh_from_manifest_only_rebuilds_the_bundle(self):
+        # Stand in for the large corpus. Exercise real release metadata, reports and ZIP.
         payloads = {p: path.read_bytes() for p, path in release.TABLES.items()}
         tables = {p: self.root / path.name for p, path in release.TABLES.items()}
         records = {p: self.root / path.name for p, path in release.RECORDS.items()}
@@ -129,6 +126,7 @@ class ReleaseRecoveryTests(unittest.TestCase):
             release.refresh_releases(self.root / "cache", True)
             generate.assert_called_once_with("541", mock.ANY, mock.ANY, mock.ANY)
             release.package_releases(self.root)
+            self.assertTrue((self.root / release.BUNDLE_NAME).is_file())
             for profile, table in tables.items():
                 self.assertEqual(table.read_bytes(), payloads[profile])
                 record = json.loads(records[profile].read_bytes())
@@ -137,7 +135,6 @@ class ReleaseRecoveryTests(unittest.TestCase):
                 html = release.report_path(table).read_text(encoding="utf-8")
                 self.assertIn("無舊版可比較", html)
                 self.assertIn(sha256(payloads[profile]).hexdigest(), html)
-                self.assertTrue((self.root / f"PIME-Layered-Bopomofo-{profile}.zip").is_file())
 
             tables["541"].unlink()
             before = self.snapshot()

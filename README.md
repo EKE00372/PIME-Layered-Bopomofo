@@ -42,12 +42,16 @@
 兩份碼表與一鍵套用腳本適用於 PIME `1.3.0` 及 `2.0.0-beta4` 至 `2.0.0-beta6` 的 ㄅ半注音。
 
 1. 安裝 PIME 時勾選「注音」組件。升級 PIME 後，請重新套用碼表。
-2. 關閉 ㄅ半注音設定視窗，雙擊 `apply-bpmf.cmd`。專案根目錄預設套用 541權重排序方案。從 Release 下載的 ZIP 請先解壓，腳本會套用該包的碼表。
-3. 腳本會自動選用「傳統注音」，關閉「優先以聯想字詞排序候選清單」及「中文模式下輸出字串後顯示聯想字詞」，保留其他設定。待 PIME 重啟並顯示「ㄅ半注音後台已就緒」即完成。
+2. 從 [Releases](https://github.com/EKE00372/PIME-Layered-Bopomofo/releases) 下載 `PIME-Layered-Bopomofo.zip`，解壓到可寫入的資料夾。壓縮檔已包含兩份碼表和套用腳本。
+3. 關閉 ㄅ半注音設定視窗，雙擊 `apply-bpmf.cmd`。輸入選項後按 Enter。
+   - `1` 或直接按 Enter 套用 **541權重排序方案**。
+   - `2` 套用 **小麥注音排序方案**。
+   - `0` 取消，不更動檔案。
+4. 腳本會自動選用「傳統注音」，關閉「優先以聯想字詞排序候選清單」及「中文模式下輸出字串後顯示聯想字詞」，保留其他設定。待 PIME 重啟並顯示「ㄅ半注音後台已就緒」即完成。
 
 兩版都優先使用 PIME 內附的 Python。套用前會將現有碼表和個人設定備份至 `backups/`。原碼表遺失時會直接建立新檔。[自訂安裝位置](docs/使用教學.md#指定-pime-安裝位置) · [換回原本的碼表](docs/使用教學.md#換回原本的碼表)
 
-要套用小麥注音排序方案，從專案根目錄在 cmd 執行以下指令。
+若要略過選單，直接套用小麥注音排序方案，請在 `apply-bpmf.cmd` 所在資料夾開啟 cmd，執行以下指令。
 
 ```cmd
 apply-bpmf.cmd --source bpmf-mcbopomofo.json
@@ -55,7 +59,7 @@ apply-bpmf.cmd --source bpmf-mcbopomofo.json
 
 ## 自行生成新版碼表
 
-生成、比較與打包需要[完整專案](docs/使用教學.md#準備完整專案)。Release 的方案 ZIP 不含生成工具。
+生成、比較與打包需要[完整專案](docs/使用教學.md#準備完整專案)。Release 的 ZIP 不含生成工具。
 
 - [指定來源版本並生成碼表](docs/使用教學.md#指定來源版本並生成碼表)時，腳本會更新兩份 JSON、發布資訊及校驗碼，並生成各方案的新舊差異報告。未指定的來源沿用[固定版本](data/sources.json)。
 - [核對固定版本的成品](docs/SOURCES.md#固定來源與重現)時，驗證用碼表寫入 `build/`，根目錄的碼表保持不變。
@@ -66,9 +70,9 @@ apply-bpmf.cmd --source bpmf-mcbopomofo.json
 
 ## 打包發布
 
-本專案採用 `v主版本.子版本`，例如 `v2.0`、`v2.1`。推送版本標籤後，GitHub Actions 會核對兩份成品並建立包含兩個 ZIP 的 Release 草稿。確認後可從 GitHub Releases 發布。
+本專案採用 `v主版本.子版本`，例如 `v2.0`、`v2.1`。推送版本標籤後，GitHub Actions 會核對兩份成品，打包成 `PIME-Layered-Bopomofo.zip` 並上傳到 Release 草稿。確認後可從 GitHub Releases 發布。
 
-[在本機打包兩個方案](docs/使用教學.md#打包兩個方案)會將兩個 ZIP 寫入 `build/releases/`。
+[在本機打包兩個方案](docs/使用教學.md#打包兩個方案)會將同一份 ZIP 寫入 `build/releases/`。
 
 ## 授權
 

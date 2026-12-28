@@ -28,9 +28,9 @@ jobs:
           python-version: "3.14"
       - name: Verify both tables
         run: python -B -X utf8 -m unittest discover -s tests -q
-      - name: Build the two ZIP bundles
+      - name: Bundle both tables in one ZIP
         run: python -B -X utf8 scripts/release.py package
-      - name: Upload both ZIPs to the release draft
+      - name: Upload the ZIP to the release draft
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
@@ -45,8 +45,6 @@ jobs:
           else
             gh release create "$tag" --verify-tag --draft \
               --title "PIME Layered Bopomofo $tag" \
-              --notes "下載需要的方案 ZIP，解壓後雙擊 apply-bpmf.cmd。"
+              --notes "下載 PIME-Layered-Bopomofo.zip，解壓後雙擊 apply-bpmf.cmd，選擇 541權重排序方案或小麥注音排序方案。"
           fi
-          gh release upload "$tag" --clobber \
-            build/releases/PIME-Layered-Bopomofo-541.zip \
-            build/releases/PIME-Layered-Bopomofo-mcbopomofo.zip
+          gh release upload "$tag" --clobber build/releases/PIME-Layered-Bopomofo.zip

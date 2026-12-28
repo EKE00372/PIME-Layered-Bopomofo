@@ -9,6 +9,9 @@ set "PIME_APPLY_PYTHON="
 set "PIME_DIR="
 
 if not exist "%PIME_APPLY_SCRIPT%" goto missing_script
+rem Open the chooser on double-click, before SHIFT consumes the arguments.
+set "PIME_APPLY_MENU="
+if "%~1"=="" set "PIME_APPLY_MENU=--menu"
 rem SHIFT preserves the original argument list for Python.
 :scan_options
 if "%~1"=="" goto find_python
@@ -59,12 +62,12 @@ set "PIME_APPLY_PYTHON=python.exe"
 goto run_python
 
 :run_python
-"%PIME_APPLY_PYTHON%" -B -X utf8 "%PIME_APPLY_SCRIPT%" %*
+"%PIME_APPLY_PYTHON%" -B -X utf8 "%PIME_APPLY_SCRIPT%" %PIME_APPLY_MENU% %*
 set "PIME_APPLY_RESULT=%ERRORLEVEL%"
 goto finish
 
 :use_py_launcher
-py.exe -3 -B -X utf8 "%PIME_APPLY_SCRIPT%" %*
+py.exe -3 -B -X utf8 "%PIME_APPLY_SCRIPT%" %PIME_APPLY_MENU% %*
 set "PIME_APPLY_RESULT=%ERRORLEVEL%"
 goto finish
 
