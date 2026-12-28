@@ -72,7 +72,7 @@ class FrequencyPoolTests(unittest.TestCase):
                                          word_upper=1.1976081645362342, compound=False),
                           "氟": self.known(2.538278159438044, word_lower=1.8978860234227466,
                                          word_upper=2.4660887890530376)})
-                output, report = m.reorder_segment(chars, e, {})
+                output, report = m.reorder_segment(chars, e)
                 self.assertEqual([output[i] for i in (23,29,44)], ["氟", "茯", "郛"])
                 self.assertEqual(report["participant_positions"], [24,30,45] if threshold == 2 else [24,45])
                 self.assert_pool_contract(chars, e, output, report)
@@ -80,7 +80,7 @@ class FrequencyPoolTests(unittest.TestCase):
     def test_all_qualified_endpoints_form_pool_and_allow_three_cycle(self):
         chars, e = self.prepare(19)
         e[chars[0]], e[chars[9]], e[chars[18]] = self.known(1), self.known(.1), self.known(100)
-        output, report = m.reorder_segment(chars, e, {})
+        output, report = m.reorder_segment(chars, e)
         self.assertEqual(report["participant_positions"], [1,10,19])
         self.assertEqual(len(report["eligible_pairs"]), 2)
         self.assertEqual([output[i] for i in (0,9,18)], [chars[18],chars[0],chars[9]])
@@ -90,7 +90,7 @@ class FrequencyPoolTests(unittest.TestCase):
     def test_higher_frequency_wins_even_when_originally_further_back(self):
         chars,e=self.prepare(20)
         e[chars[1]],e[chars[10]],e[chars[19]]=self.known(.1),self.known(10),self.known(20)
-        output,report=m.reorder_segment(chars,e,{})
+        output,report=m.reorder_segment(chars, e)
         self.assertEqual([output[i] for i in (1,10,19)],[chars[19],chars[10],chars[1]])
         self.assertEqual(len(report["eligible_pairs"]),3)
         self.assert_pool_contract(chars,e,output,report)
@@ -98,7 +98,7 @@ class FrequencyPoolTests(unittest.TestCase):
     def test_all_participants_sorted_not_only_witness_pair(self):
         chars,e=self.prepare(21)
         e[chars[1]],e[chars[8]],e[chars[20]]=self.known(.25),self.known(.5),self.known(4)
-        output,report=m.reorder_segment(chars,e,{})
+        output,report=m.reorder_segment(chars, e)
         self.assertEqual([output[i] for i in (1,8,20)],[chars[20],chars[8],chars[1]])
         self.assertEqual(report["participant_positions"],[2,9,21])
         self.assert_pool_contract(chars,e,output,report)
@@ -108,21 +108,21 @@ class FrequencyPoolTests(unittest.TestCase):
         e[chars[1]]=self.known(.1)
         e[chars[10]]=self.known(2,upper=1000,character_ppm=1000)
         e[chars[19]]=self.known(3,character_ppm=3)
-        output,report=m.reorder_segment(chars,e,{})
+        output,report=m.reorder_segment(chars, e)
         self.assertEqual([output[i] for i in (1,10,19)],[chars[19],chars[10],chars[1]])
         self.assert_pool_contract(chars,e,output,report)
 
     def test_equal_lower_frequency_uses_stable_original_order(self):
         chars,e=self.prepare(19)
         e[chars[0]],e[chars[1]],e[chars[18]]=self.known(1),self.known(1),self.known(100)
-        output,report=m.reorder_segment(chars,e,{})
+        output,report=m.reorder_segment(chars, e)
         self.assertEqual([output[i] for i in (0,1,18)],[chars[18],chars[0],chars[1]])
         self.assert_pool_contract(chars,e,output,report)
 
     def test_uncertain_donor_upper_can_block_pool_admission(self):
         chars,e=self.prepare(12)
         e[chars[1]],e[chars[10]]=self.known(.01,upper=10),self.known(10)
-        output,report=m.reorder_segment(chars,e,{})
+        output,report=m.reorder_segment(chars, e)
         self.assertEqual(output,chars)
         self.assertEqual(report["participant_positions"],[])
 
@@ -133,7 +133,7 @@ class FrequencyPoolTests(unittest.TestCase):
                     chars,e=self.prepare(12)
                     e[chars[1]],e[chars[10]]=self.known(1),self.known(10)
                     e[chars[1 if role=="donor" else 10]][field]=None
-                    output,report=m.reorder_segment(chars,e,{})
+                    output,report=m.reorder_segment(chars, e)
                     self.assertEqual(output,chars)
                     self.assertEqual(report["participant_positions"],[])
 
@@ -143,28 +143,28 @@ class FrequencyPoolTests(unittest.TestCase):
                 chars,e=self.prepare(12)
                 e[chars[1]],e[chars[10]]=self.known(1),self.known(10)
                 e[chars[1 if role=="donor" else 10]]["promotion_frozen"]="fixture"
-                output,report=m.reorder_segment(chars,e,{})
+                output,report=m.reorder_segment(chars, e)
                 self.assertEqual(output,chars)
                 self.assertEqual(report["participant_positions"],[])
 
     def test_coct_counterevidence_blocks_admission(self):
         chars,e=self.prepare(12)
         e[chars[1]],e[chars[10]]=self.known(1,word_upper=100),self.known(10,word_lower=2)
-        output,report=m.reorder_segment(chars,e,{})
+        output,report=m.reorder_segment(chars, e)
         self.assertEqual(output,chars)
         self.assertEqual(report["eligible_pairs"],[])
 
     def test_compound_witness_required_for_pair_promoter(self):
         chars,e=self.prepare(12)
         e[chars[1]],e[chars[10]]=self.known(1),self.known(10,compound=False)
-        output,report=m.reorder_segment(chars,e,{})
+        output,report=m.reorder_segment(chars, e)
         self.assertEqual(output,chars)
         self.assertEqual(report["eligible_pairs"],[])
 
     def test_single_character_only_donor_may_enter_through_verified_promoter(self):
         chars,e=self.prepare(12)
         e[chars[1]],e[chars[10]]=self.known(1,compound=False),self.known(10)
-        output,report=m.reorder_segment(chars,e,{})
+        output,report=m.reorder_segment(chars, e)
         self.assertEqual(output[1],chars[10])
         self.assertEqual(report["participant_positions"],[2,11])
         self.assert_pool_contract(chars,e,output,report)
@@ -172,7 +172,7 @@ class FrequencyPoolTests(unittest.TestCase):
     def test_minimum_promoted_frequency_blocks_admission(self):
         chars,e=self.prepare(12)
         e[chars[1]],e[chars[10]]=self.known(.01),self.known(.999)
-        output,report=m.reorder_segment(chars,e,{})
+        output,report=m.reorder_segment(chars, e)
         self.assertEqual(output,chars)
         self.assertEqual(report["eligible_pairs"],[])
 
@@ -181,21 +181,21 @@ class FrequencyPoolTests(unittest.TestCase):
             with self.subTest(lower=lower):
                 chars,e=self.prepare(12)
                 e[chars[1]],e[chars[10]]=self.known(.01,upper=1),self.known(lower,upper=100)
-                output,report=m.reorder_segment(chars,e,{})
+                output,report=m.reorder_segment(chars, e)
                 self.assertEqual(len(report["eligible_pairs"]),count)
                 self.assert_pool_contract(chars,e,output,report)
 
     def test_same_page_alone_does_not_admit_candidates(self):
         chars,e=self.prepare(9)
         e[chars[1]],e[chars[8]]=self.known(.01),self.known(100)
-        output,report=m.reorder_segment(chars,e,{})
+        output,report=m.reorder_segment(chars, e)
         self.assertEqual(output,chars)
         self.assertEqual(report["participant_positions"],[])
 
     def test_pool_fill_can_move_within_page_after_cross_page_admission(self):
         chars,e=self.prepare(10)
         e[chars[0]],e[chars[1]],e[chars[9]]=self.known(1),self.known(.5),self.known(10)
-        output,report=m.reorder_segment(chars,e,{})
+        output,report=m.reorder_segment(chars, e)
         self.assertEqual(report["participant_positions"],[1,2,10])
         self.assertEqual([output[i] for i in (0,1,9)],[chars[9],chars[0],chars[1]])
         self.assertEqual(next(x for x in report["moves"] if x["character"]==chars[0])["to_rank"],2)
@@ -204,33 +204,25 @@ class FrequencyPoolTests(unittest.TestCase):
     def test_page_offset_uses_full_candidate_list_positions(self):
         chars,e=self.prepare(4)
         e[chars[1]],e[chars[3]]=self.known(1),self.known(10)
-        output,report=m.reorder_segment(chars,e,{},offset=15)
+        output,report=m.reorder_segment(chars, e, offset=15)
         self.assertEqual(report["participant_positions"],[17,19])
         self.assert_pool_contract(chars,e,output,report,offset=15)
 
     def test_participants_can_all_be_after_rank18(self):
         chars,e=self.prepare(40)
         e[chars[22]],e[chars[31]]=self.known(1),self.known(10)
-        output,report=m.reorder_segment(chars,e,{})
+        output,report=m.reorder_segment(chars, e)
         self.assertEqual(report["participant_positions"],[23,32])
         self.assert_pool_contract(chars,e,output,report)
-
-    def test_mcbopomofo_cannot_override_official_frequency_order(self):
-        chars,e=self.prepare(20)
-        e[chars[1]],e[chars[10]],e[chars[19]]=self.known(.1),self.known(10),self.known(20)
-        expected,_=m.reorder_segment(chars,e,{})
-        actual,report=m.reorder_segment(chars,e,{chars[1]:100,chars[10]:50,chars[19]:-100})
-        self.assertEqual(actual,expected)
-        self.assert_pool_contract(chars,e,actual,report)
 
     def test_input_immutable_unselected_slots_unchanged_and_output_deterministic(self):
         chars,e=self.prepare(25)
         for index,freq in ((1,.1),(8,.2),(10,3),(19,10),(24,20)):
             e[chars[index]]=self.known(freq)
         before=copy.deepcopy((chars,e))
-        output,report=m.reorder_segment(chars,e,{})
+        output,report=m.reorder_segment(chars, e)
         self.assertEqual((chars,e),before)
-        self.assertEqual((output,report),m.reorder_segment(chars,e,{}))
+        self.assertEqual((output,report),m.reorder_segment(chars, e))
         self.assert_pool_contract(chars,e,output,report)
 
 

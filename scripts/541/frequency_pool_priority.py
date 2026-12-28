@@ -27,7 +27,6 @@ POLICY = {
     "priority_window_limit": None,
     "maximum_distance": None,
     "maximum_swaps_per_reading": None,
-    "mcbopomofo_usage": "Reference only; never a sorting key or eligibility reason.",
 }
 
 
@@ -43,7 +42,7 @@ def _usable(item):
     return True
 
 
-def reorder_segment(candidates, evidence_by_char, mc_scores, offset=0):
+def reorder_segment(candidates, evidence_by_char, *, offset=0):
     """Return a new source segment plus its eligibility and placement audit.
 
     All reported ranks are one-based positions in the complete reading list.
@@ -105,14 +104,11 @@ def reorder_segment(candidates, evidence_by_char, mc_scores, offset=0):
     for index in positions:
         char = original[index]
         item = evidence_by_char[char]
-        participant = {
+        participants.append({
             "character": char, "from_rank": offset + index + 1,
             "to_rank": final_rank[char], "frequency_lower": item["lower"],
             "frequency_upper": item["upper"], "evidence": dict(item),
-        }
-        if char in mc_scores:
-            participant["mcbopomofo_score"] = mc_scores[char]
-        participants.append(participant)
+        })
     moves = [item for item in participants if item["from_rank"] != item["to_rank"]]
     assert len(output) == len(original) and set(output) == set(original)
     assert all(output[i] == char for i, char in enumerate(original) if i not in selected)

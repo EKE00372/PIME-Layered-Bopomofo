@@ -213,7 +213,7 @@ class ReadingAllocationTests(unittest.TestCase):
         candidates[0], candidates[9], candidates[19] = '乙', '丙', '甲'
         by_char = {char: {'lower': None, 'upper': None} for char in candidates}
         by_char.update(bounds)
-        result, report = pool.reorder_segment(candidates, by_char, {})
+        result, report = pool.reorder_segment(candidates, by_char)
         self.assertEqual(result[0], '甲')
         self.assertEqual(result[19], '乙')
         self.assertEqual(result[9], '丙')
@@ -247,7 +247,7 @@ class ReadingAllocationTests(unittest.TestCase):
         candidates[0], candidates[19] = '丙', '甲'
         by_char = {char: {'lower': None, 'upper': None} for char in candidates}
         by_char.update({'甲': promoted, '丙': donor})
-        result, report = pool.reorder_segment(candidates, by_char, {})
+        result, report = pool.reorder_segment(candidates, by_char)
         self.assertEqual(result, candidates)
         self.assertEqual(report['eligible_pairs'], [])
 

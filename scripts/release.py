@@ -146,8 +146,7 @@ def generate_release_files(cache, download, manifest):
         release = dict(schema_version=1, profile=profile, name=name, table=info, summary=summary)
         if profile == "541":
             release["weights"] = weighted_report["weights"]
-            release["policy"] = {key: value for key, value in weighted_report["policy"].items()
-                                 if key != "mcbopomofo_usage"}
+            release["policy"] = weighted_report["policy"]
             release["projection_metadata"] = weighted_report["projection_metadata"]
             summary.update(weighted_report["summary"])
             summary.update(traditional_first_page_summary(inputs[0], json.loads(payload)["chardefs"]))

@@ -235,8 +235,6 @@ def main(*, download_url=None):
                'unparsed_fields': len(invalid), 'usage_clue_records': dict(flags)}
     manifest = {'source': source, 'summary': summary, 'outputs': outputs}
     (ROOT/'catalog-manifest.json').write_text(json.dumps(manifest, ensure_ascii=False, indent=2)+'\n', encoding='utf-8')
-    focus = {c: characters[c] for c in ('嗎', '見', '行', '長', '重')}
-    (ROOT/'focus-reading-records.json').write_text(json.dumps(focus,ensure_ascii=False,indent=2)+'\n',encoding='utf-8')
     print(json.dumps(summary,ensure_ascii=False,indent=2))
 
 

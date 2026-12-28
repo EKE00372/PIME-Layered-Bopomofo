@@ -31,11 +31,6 @@ def is_private_use(character: str) -> bool:
     )
 
 
-def ordered_unique(values):
-    """Remove duplicates while preserving their first source occurrence."""
-    return list(dict.fromkeys(values))
-
-
 def clean_table(source: dict, allowed_keys: set[str]):
     """Filter invalid keycodes and PUA candidates; report every discarded pair."""
     filtered = {}

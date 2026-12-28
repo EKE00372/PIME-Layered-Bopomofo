@@ -85,7 +85,7 @@ def generate_profile(label, inputs, rates, projection):
                 by_char[char]["promotion_frozen"] = "Inherited historical-only protection; fixed position."
         result, offset = [], 0
         for source, segment in zip(tables.SOURCE_NAMES, segments):
-            reordered, block = pool.reorder_segment(segment, by_char, {}, offset)
+            reordered, block = pool.reorder_segment(segment, by_char, offset=offset)
             result.extend(reordered)
             if block["participant_positions"]:
                 block.update(key=key, reading=reading, source=source, offset=offset)
