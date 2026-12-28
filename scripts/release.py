@@ -4,6 +4,7 @@
 
 import argparse
 from hashlib import sha256
+from io import BytesIO
 import json
 from pathlib import Path
 import shutil
@@ -21,7 +22,7 @@ import generate_bpmf as weighted
 from mcbopomofo import generate_bpmf as mcbopomofo
 from prepare_sources import prepare_snapshot
 from source_updates import update_sources
-from table_diff import compare_tables, render_report
+from table_diff import compare_tables, render_no_baseline, render_report
 from table_sources import json_bytes
 
 PROFILES = ("541", "mcbopomofo")
@@ -54,10 +55,6 @@ def traditional_first_page_summary(cases, table):
     }
 
 
-def temporary_sibling(path):
-    return path.with_name(f".{path.name}.{uuid4().hex}.tmp")
-
-
 def existing_bytes(path):
     try:
         return path.read_bytes()
@@ -65,37 +62,65 @@ def existing_bytes(path):
         return None
 
 
+def stage_file(path, payload, suffix, cleanup):
+    temporary = path.with_name(f".{path.name}.{uuid4().hex}.{suffix}")
+    with temporary.open("xb") as stream:
+        cleanup.add(temporary)
+        stream.write(payload)
+    return temporary
+
+
+def restore_files(attempted, cleanup):
+    failures = []
+    for path, temporary, backup, payload in reversed(attempted):
+        try:
+            # A signal can arrive immediately after replace(), before it returns.
+            if temporary.exists():
+                continue
+            if existing_bytes(path) != payload:
+                raise RuntimeError("file changed after replacement")
+            if backup is None:
+                path.unlink()
+            else:
+                backup.replace(path)
+        except (Exception, KeyboardInterrupt) as error:
+            cleanup.discard(backup)
+            recovery = f" (original saved at {backup})" if backup else ""
+            failures.append(f"{path}: {error}{recovery}")
+    if failures:
+        raise RuntimeError("Could not restore all release files:\n" + "\n".join(failures))
+
+
 def replace_release_files(originals, updates):
-    staged = {}
-    replaced = []
+    """Stage the entire batch and its recovery copies beside their destinations."""
+    staged, attempted, cleanup = {}, [], set()
     try:
         for path, payload in updates.items():
             path.parent.mkdir(parents=True, exist_ok=True)
-            temporary = temporary_sibling(path)
-            staged[path] = temporary
-            with temporary.open("xb") as stream:
-                stream.write(payload)
-        if any(existing_bytes(path) != payload for path, payload in originals.items()):
-            raise RuntimeError("A release file changed during generation. Review it and retry.")
-        for path, temporary in staged.items():
+            temporary = stage_file(path, payload, "tmp", cleanup)
+            original = originals[path]
+            backup = stage_file(path, original, "bak", cleanup) if original is not None else None
+            staged[path] = temporary, backup
+        for path, original in originals.items():
+            if existing_bytes(path) != original:
+                raise RuntimeError(f"File changed during generation: {path}")
+        for path, (temporary, backup) in staged.items():
+            if existing_bytes(path) != originals[path]:
+                raise RuntimeError(f"File changed during replacement: {path}")
+            attempted.append((path, temporary, backup, updates[path]))
             temporary.replace(path)
-            replaced.append(path)
-    except OSError:
-        for path in reversed(replaced):
-            if originals[path] is None:
-                path.unlink()
-                continue
-            restore = staged[path]
-            with restore.open("xb") as stream:
-                stream.write(originals[path])
-            restore.replace(path)
+    except BaseException:
+        restore_files(attempted, cleanup)
         raise
     finally:
-        for temporary in staged.values():
-            temporary.unlink(missing_ok=True)
+        for temporary in cleanup:
+            try:
+                temporary.unlink(missing_ok=True)
+            except OSError as error:
+                print(f"Could not clean up {temporary}: {error}", file=sys.stderr)
 
 
-def generate_release_files(cache, download, manifest, originals):
+def generate_release_files(cache, download, manifest):
     manifest.update(prepare_snapshot(cache, manifest, download, refresh=True))
     inputs = weighted.load_inputs(cache, manifest)
     rates, projection = weighted.project_genres(inputs[2])
@@ -118,8 +143,7 @@ def generate_release_files(cache, download, manifest, originals):
         info = artifact_info(profile, payload)
         expected[profile] = info["sha256"]
         checksums.append(checksum_line(info))
-        release = json.loads(originals[RECORDS[profile]])
-        release.update(name=name, table=info, summary=summary)
+        release = dict(schema_version=1, profile=profile, name=name, table=info, summary=summary)
         if profile == "541":
             release["weights"] = weighted_report["weights"]
             release["policy"] = {key: value for key, value in weighted_report["policy"].items()
@@ -127,6 +151,8 @@ def generate_release_files(cache, download, manifest, originals):
             release["projection_metadata"] = weighted_report["projection_metadata"]
             summary.update(weighted_report["summary"])
             summary.update(traditional_first_page_summary(inputs[0], json.loads(payload)["chardefs"]))
+        else:
+            release["policy"] = mcbopomofo.POLICY
         updates[TABLES[profile]] = payload
         updates[RECORDS[profile]] = json_bytes(release, pretty=True)
         print(f"{profile}: {info['sha256']} ({summary['pairs']} pairs)")
@@ -147,35 +173,44 @@ def copy_cached_inputs(cache, staging, manifest):
             shutil.copyfile(source, target)
 
 
+def report_path(table):
+    return REPORT_DIR / table.with_suffix(".html").name
+
+
 def publish_with_reports(originals, updates):
     # Use the pre-refresh snapshots, including when the selected sources changed.
     reports = {}
     for table in TABLES.values():
-        diff = compare_tables(originals[table], updates[table])
-        path = REPORT_DIR / table.with_suffix(".html").name
-        reports[path] = diff["summary"]
-        originals[path] = existing_bytes(path)
-        updates[path] = render_report(diff)
+        path = report_path(table)
+        if path not in originals:
+            originals[path] = existing_bytes(path)
+        if originals[table] is None:
+            updates[path] = render_no_baseline(updates[table])
+            reports[path] = "無舊版可比較"
+        else:
+            diff = compare_tables(originals[table], updates[table])
+            updates[path] = render_report(diff)
+            summary = diff["summary"]
+            reports[path] = f"{summary['moved']} moved, {summary['cross_page']} across pages"
     replace_release_files(originals, updates)
     for path, summary in reports.items():
-        print(f"{path} ({summary['moved']} moved, {summary['cross_page']} across pages)")
+        print(f"{path} ({summary})")
 
 
 def refresh_releases(cache, download, selections=None):
-    paths = [MANIFEST, CHECKSUMS, *TABLES.values(), *RECORDS.values()]
-    originals = {path: path.read_bytes() for path in paths}
+    originals = {MANIFEST: MANIFEST.read_bytes()}
     manifest = json.loads(originals[MANIFEST])
-    if not selections:
-        updates = generate_release_files(cache, download, manifest, originals)
-        publish_with_reports(originals, updates)
-        return
+    reports = [report_path(table) for table in TABLES.values()]
+    for path in (CHECKSUMS, *TABLES.values(), *RECORDS.values(), *reports):
+        originals[path] = existing_bytes(path)
 
     cache.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix="source-update-", dir=cache) as directory:
         staging = Path(directory).resolve()
-        update_sources(manifest, staging, selections)
+        if selections:
+            update_sources(manifest, staging, selections)
         copy_cached_inputs(cache, staging, manifest)
-        updates = generate_release_files(staging, download, manifest, originals)
+        updates = generate_release_files(staging, download, manifest)
         for source in staging.rglob("*"):
             relative = source.relative_to(staging)
             if source.is_file() and "__pycache__" not in relative.parts:
@@ -187,7 +222,7 @@ def refresh_releases(cache, download, selections=None):
                 if previous != payload:
                     originals[target] = previous
                     updates[target] = payload
-        publish_with_reports(originals, updates)
+    publish_with_reports(originals, updates)
 
 
 def bundle_readme(release, manifest):
@@ -231,6 +266,8 @@ def bundle_readme(release, manifest):
 
 
 def package_releases(output):
+    destinations = {p: output / f"PIME-Layered-Bopomofo-{p}.zip" for p in PROFILES}
+    originals = {path: existing_bytes(path) for path in destinations.values()}
     manifest = json.loads(MANIFEST.read_bytes())
     expected_checksums = CHECKSUMS.read_text(encoding="utf-8").splitlines(keepends=True)
     launcher = (ROOT / "apply-bpmf.cmd").read_bytes().replace(b"\r\n", b"\n").replace(b"\n", b"\r\n")
@@ -268,24 +305,19 @@ def package_releases(output):
     if actual_checksums != expected_checksums:
         raise ValueError("SHA256SUMS differs from the published tables.")
 
-    output.mkdir(parents=True, exist_ok=True)
     bundles = {}
-    try:
-        for profile, files in files_by_profile.items():
-            destination = output / f"PIME-Layered-Bopomofo-{profile}.zip"
-            path = temporary_sibling(destination)
-            bundles[destination] = path
-            with ZipFile(path, "x") as archive:
+    for profile, files in files_by_profile.items():
+        with BytesIO() as buffer:
+            with ZipFile(buffer, "w") as archive:
                 for name, content in sorted(files.items()):
                     archive.writestr(ZipInfo(name), content, compress_type=ZIP_DEFLATED, compresslevel=9)
-            with ZipFile(path) as archive:
+            with ZipFile(buffer) as archive:
                 if archive.testzip() is not None:
                     raise ValueError(f"Invalid ZIP for {profile}.")
-        for destination, bundle in bundles.items():
-            print(bundle.replace(destination))
-    finally:
-        for bundle in bundles.values():
-            bundle.unlink(missing_ok=True)
+            bundles[destinations[profile]] = buffer.getvalue()
+    replace_release_files(originals, bundles)
+    for destination in bundles:
+        print(destination)
 
 
 def main(argv=None):

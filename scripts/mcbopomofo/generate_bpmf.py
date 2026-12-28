@@ -21,6 +21,14 @@ from download_sources import ensure_source
 from table_sources import json_bytes, load_pime_tables, require_coverage
 
 
+POLICY = {
+    "ordering": "reading_score_descending",
+    "score_source": "mcbopomofo_web",
+    "tie_breaker": "original_order",
+    "unscored_candidates": "after_scored",
+}
+
+
 def read_web_data(path):
     text = path.read_text(encoding="utf-8-sig")
     start, end = text.find("`"), text.rfind("`")

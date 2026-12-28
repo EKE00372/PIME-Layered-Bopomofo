@@ -1,6 +1,7 @@
 # SPDX-License-Identifier: MIT
 """Compare candidate ranks per pronunciation and render a standalone offline report."""
 from hashlib import sha256
+from html import escape
 from itertools import zip_longest
 import json
 from pathlib import Path
@@ -78,6 +79,19 @@ def compare_tables(before, after):
         "added_readings": sorted(new.keys() - old.keys()),
         "removed_readings": sorted(old.keys() - new.keys()), "rows": rows,
     }
+
+
+def render_no_baseline(payload):
+    name = escape(json.loads(payload)["cname"])
+    digest = sha256(payload).hexdigest()
+    return f"""<!doctype html>
+<html lang="zh-Hant"><meta charset="utf-8">
+<title>{name}｜碼表差異報告</title>
+<h1>{name}</h1>
+<p>無舊版可比較。本次已生成新碼表。</p>
+<p>新版 SHA-256 <code>{digest}</code></p>
+</html>
+""".encode("utf-8")
 
 
 def render_report(diff):
