@@ -226,15 +226,18 @@ def native_replace(target, incoming, native_backup):
         raise ctypes.WinError(ctypes.get_last_error())
 
 
-def apply_operation(record_path, replace_callback=None):
+def apply_operation(record_path, expected_target, replace_callback=None):
     """Revalidate the transaction, stage locally, atomically replace, and verify."""
     record_path = Path(record_path)
     record = json.loads(record_path.read_text(encoding="utf-8-sig"))
-    source, target, backup = (Path(record[name]) for name in ("source", "target", "backup"))
-    payload = source.read_bytes()
+    target = Path(expected_target)
+    if Path(record["target"]) != target:
+        raise ApplyError("操作紀錄的目標與 PIME 碼表位置不符。")
+    payload = Path(record["source"]).read_bytes()
     if sha256_bytes(payload) != record["source_sha256"]:
         raise ApplyError("來源碼表在備份後已改變，停止套用。")
     validate_table_bytes(payload)
+    backup = Path(record["backup"])
     original = backup.read_bytes()
     if sha256_bytes(original) != record["target_sha256_before"]:
         raise ApplyError("原碼表備份核對失敗，停止套用。")
@@ -388,11 +391,7 @@ def main(argv=None):
     install_dir = detect_install(args.install_dir)
     target = (install_dir / TABLE_RELATIVE).resolve(strict=True)
     if args.worker:
-        record_path = args.worker.resolve(strict=True)
-        record = json.loads(record_path.read_text(encoding="utf-8-sig"))
-        if Path(record["target"]).resolve(strict=True) != target:
-            raise ApplyError("管理員操作的目標與 PIME 碼表位置不符。")
-        apply_operation(record_path)
+        apply_operation(args.worker.resolve(strict=True), expected_target=target)
         return 0
     source = args.source.resolve(strict=True)
     summary = _compatible_tables(source.read_bytes(), target.read_bytes())
@@ -410,7 +409,7 @@ def main(argv=None):
         print("原設定已備份：{}".format(record["settings"]["backup"]), flush=True)
     try:
         try:
-            record = apply_operation(record_path)
+            record = apply_operation(record_path, expected_target=target)
         except OSError as exc:
             if not isinstance(exc, PermissionError) and getattr(exc, "winerror", None) != 5:
                 raise

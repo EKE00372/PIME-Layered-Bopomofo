@@ -130,6 +130,14 @@ class ApplySettingsTests(unittest.TestCase):
         self.replace.assert_not_called()
         self.restart.assert_not_called()
 
+    def test_worker_reads_operation_record_once(self):
+        record, _ = tool.prepare_operation(self.source, self.table, self.root / "backups")
+        with mock.patch.object(Path, "read_text", autospec=True, side_effect=Path.read_text) as read:
+            self.assertEqual(self.apply("--worker", str(record)), 0)
+        self.assertEqual(sum(call.args[0] == record for call in read.call_args_list), 1)
+        self.assertEqual(self.table.read_bytes(), self.source.read_bytes())
+        self.restart.assert_not_called()
+
     def test_bad_settings_stop_before_replacing_table(self):
         self.config.parent.mkdir(parents=True)
         self.config.write_bytes(b"{broken")

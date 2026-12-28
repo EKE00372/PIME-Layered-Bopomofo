@@ -87,7 +87,7 @@ class ApplyTransactionTests(unittest.TestCase):
 
     def test_success_replaces_after_verified_backup(self):
         record_path, record = self.prepare()
-        result = tool.apply_operation(record_path, replace_callback=self.fake_replace)
+        result = tool.apply_operation(record_path, self.target, replace_callback=self.fake_replace)
         self.assertEqual(result["status"], "applied")
         self.assertEqual(self.state(record_path)["status"], "applied")
         self.assertEqual(self.target.read_bytes(), self.new)
@@ -99,7 +99,7 @@ class ApplyTransactionTests(unittest.TestCase):
         self.target.write_bytes(changed)
         replace = mock.Mock(side_effect=AssertionError("must not replace"))
         with self.assertRaises(tool.ApplyError):
-            tool.apply_operation(record_path, replace_callback=replace)
+            tool.apply_operation(record_path, self.target, replace_callback=replace)
         replace.assert_not_called()
         self.assertEqual(self.target.read_bytes(), changed)
         self.assertEqual(Path(record["backup"]).read_bytes(), self.old)
@@ -109,7 +109,7 @@ class ApplyTransactionTests(unittest.TestCase):
         self.source.write_bytes(payload(["\u6539"]))
         replace = mock.Mock(side_effect=AssertionError("must not replace"))
         with self.assertRaises(tool.ApplyError):
-            tool.apply_operation(record_path, replace_callback=replace)
+            tool.apply_operation(record_path, self.target, replace_callback=replace)
         replace.assert_not_called()
         self.assertEqual(self.target.read_bytes(), self.old)
         self.assertEqual(Path(record["backup"]).read_bytes(), self.old)
@@ -119,7 +119,7 @@ class ApplyTransactionTests(unittest.TestCase):
         Path(record["backup"]).write_bytes(b"damaged backup")
         replace = mock.Mock(side_effect=AssertionError("must not replace"))
         with self.assertRaises(tool.ApplyError):
-            tool.apply_operation(record_path, replace_callback=replace)
+            tool.apply_operation(record_path, self.target, replace_callback=replace)
         replace.assert_not_called()
         self.assertEqual(self.target.read_bytes(), self.old)
 
@@ -127,7 +127,7 @@ class ApplyTransactionTests(unittest.TestCase):
         record_path, record = self.prepare()
         replace = mock.Mock(side_effect=OSError("simulated replacement failure"))
         try:
-            tool.apply_operation(record_path, replace_callback=replace)
+            tool.apply_operation(record_path, self.target, replace_callback=replace)
         except (tool.ApplyError, OSError):
             pass
         self.assertNotEqual(self.state(record_path)["status"], "applied")
@@ -140,7 +140,7 @@ class ApplyTransactionTests(unittest.TestCase):
             os.replace(str(target), str(native_backup))
             raise OSError(1177, "simulated partial native replacement failure")
         try:
-            tool.apply_operation(record_path, replace_callback=fail)
+            tool.apply_operation(record_path, self.target, replace_callback=fail)
         except (tool.ApplyError, OSError):
             pass
         state = self.state(record_path)
@@ -155,7 +155,7 @@ class ApplyTransactionTests(unittest.TestCase):
         self.target.write_bytes(self.new)
         record_path, record = self.prepare()
         self.assertEqual(Path(record["backup"]).read_bytes(), self.new)
-        result = tool.apply_operation(record_path, replace_callback=self.fake_replace)
+        result = tool.apply_operation(record_path, self.target, replace_callback=self.fake_replace)
         self.assertEqual(result["status"], "applied")
         self.assertEqual(self.target.read_bytes(), self.new)
         self.assertEqual(Path(record["backup"]).read_bytes(), self.new)
