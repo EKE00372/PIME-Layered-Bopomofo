@@ -123,11 +123,11 @@ class ReleaseRecoveryTests(unittest.TestCase):
             mock.patch.object(release, "prepare_snapshot", return_value={}),
             mock.patch.object(release.weighted, "load_inputs", return_value=([], {}, {})),
             mock.patch.object(release.weighted, "project_genres", return_value=({}, {})),
-            mock.patch.object(release.weighted, "DEFAULT_VARIANTS", ["541"]),
-            mock.patch.object(release.weighted, "generate_profile", return_value=(payloads["541"], report)),
+            mock.patch.object(release.weighted, "generate_profile", return_value=(payloads["541"], report)) as generate,
             mock.patch.object(release.mcbopomofo, "generate_table", return_value=payloads["mcbopomofo"]),
         ):
             release.refresh_releases(self.root / "cache", True)
+            generate.assert_called_once_with("541", mock.ANY, mock.ANY, mock.ANY)
             release.package_releases(self.root)
             for profile, table in tables.items():
                 self.assertEqual(table.read_bytes(), payloads[profile])
@@ -156,7 +156,7 @@ class ReleaseRecoveryTests(unittest.TestCase):
         (cache / "index").write_bytes(b"old")
         before = self.snapshot()
 
-        def fail_generation(staging, download, manifest):
+        def fail_generation(staging, download, manifest, previous_inputs):
             (staging / "index").write_bytes(b"new")
             raise KeyboardInterrupt
 

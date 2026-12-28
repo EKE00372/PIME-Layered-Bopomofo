@@ -24,6 +24,22 @@ from weighting import DEFAULT_VARIANTS
 
 
 class ReleaseTests(unittest.TestCase):
+    def test_trial_hashes_follow_weighted_inputs_only(self):
+        manifest = json.loads(release.MANIFEST.read_bytes())
+        previous = release.weighted_input_hashes(manifest)
+        expected = manifest["expected_table_sha256"]
+        digest = expected["541"]
+        trials = set(DEFAULT_VARIANTS) - {"541"}
+        for entry in manifest["downloads"]:
+            with self.subTest(source=entry["path"]), mock.patch.dict(entry, sha256="changed"):
+                wanted = set() if entry.get("source") == "mcbopomofo_web" else trials
+                self.assertEqual(set(release.trials_to_refresh(manifest, previous, digest)), wanted)
+        with mock.patch.dict(manifest["prepared_sha256"], index="changed"):
+            self.assertEqual(set(release.trials_to_refresh(manifest, previous, digest)), trials)
+        self.assertEqual(set(release.trials_to_refresh(manifest, previous, "changed")), trials)
+        del expected["433"]
+        self.assertEqual(release.trials_to_refresh(manifest, previous, digest), ["433"])
+
     def test_released_tables_and_manifests_agree(self):
         sources = json.loads((ROOT / "data/sources.json").read_text(encoding="utf-8"))
         checksums = []

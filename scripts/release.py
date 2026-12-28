@@ -120,16 +120,26 @@ def replace_release_files(originals, updates):
                 print(f"Could not clean up {temporary}: {error}", file=sys.stderr)
 
 
-def generate_release_files(cache, download, manifest):
+def weighted_input_hashes(manifest):
+    sources = {entry["path"]: entry["sha256"] for entry in manifest["downloads"]
+               if entry.get("source") != "mcbopomofo_web"}
+    return sources, manifest["prepared_sha256"].copy()
+
+
+def trials_to_refresh(manifest, previous_inputs, digest_541):
+    """Keep --variant all verifiable without regenerating unchanged trials."""
+    expected = manifest["expected_table_sha256"]
+    changed = weighted_input_hashes(manifest) != previous_inputs or digest_541 != expected.get("541")
+    return [label for label in weighted.DEFAULT_VARIANTS
+            if label != "541" and (changed or not expected.get(label))]
+
+
+def generate_release_files(cache, download, manifest, previous_inputs):
     manifest.update(prepare_snapshot(cache, manifest, download, refresh=True))
     inputs = weighted.load_inputs(cache, manifest)
     rates, projection = weighted.project_genres(inputs[2])
     expected = manifest["expected_table_sha256"]
-    for variant in weighted.DEFAULT_VARIANTS:
-        payload, report = weighted.generate_profile(variant, inputs, rates, projection)
-        expected[variant] = sha256(payload).hexdigest()
-        if variant == "541":
-            weighted_payload, weighted_report = payload, report
+    weighted_payload, weighted_report = weighted.generate_profile("541", inputs, rates, projection)
     outputs = {
         "541": weighted_payload,
         "mcbopomofo": mcbopomofo.generate_table(cache, manifest, download),
@@ -141,10 +151,12 @@ def generate_release_files(cache, download, manifest):
         summary = validate_table_bytes(payload)
         name = summary.pop("name")
         info = artifact_info(profile, payload)
-        expected[profile] = info["sha256"]
         checksums.append(checksum_line(info))
         release = dict(schema_version=1, profile=profile, name=name, table=info, summary=summary)
         if profile == "541":
+            for variant in trials_to_refresh(manifest, previous_inputs, info["sha256"]):
+                trial, _ = weighted.generate_profile(variant, inputs, rates, projection)
+                expected[variant] = sha256(trial).hexdigest()
             release["weights"] = weighted_report["weights"]
             release["policy"] = weighted_report["policy"]
             release["projection_metadata"] = weighted_report["projection_metadata"]
@@ -152,6 +164,7 @@ def generate_release_files(cache, download, manifest):
             summary.update(traditional_first_page_summary(inputs[0], json.loads(payload)["chardefs"]))
         else:
             release["policy"] = mcbopomofo.POLICY
+        expected[profile] = info["sha256"]
         updates[TABLES[profile]] = payload
         updates[RECORDS[profile]] = json_bytes(release, pretty=True)
         print(f"{profile}: {info['sha256']} ({summary['pairs']} pairs)")
@@ -199,6 +212,7 @@ def publish_with_reports(originals, updates):
 def refresh_releases(cache, download, selections=None):
     originals = {MANIFEST: MANIFEST.read_bytes()}
     manifest = json.loads(originals[MANIFEST])
+    previous_inputs = weighted_input_hashes(manifest)
     reports = [report_path(table) for table in TABLES.values()]
     for path in (CHECKSUMS, *TABLES.values(), *RECORDS.values(), *reports):
         originals[path] = existing_bytes(path)
@@ -209,7 +223,7 @@ def refresh_releases(cache, download, selections=None):
         if selections:
             update_sources(manifest, staging, selections)
         copy_cached_inputs(cache, staging, manifest)
-        updates = generate_release_files(staging, download, manifest)
+        updates = generate_release_files(staging, download, manifest, previous_inputs)
         for source in staging.rglob("*"):
             relative = source.relative_to(staging)
             if source.is_file() and "__pycache__" not in relative.parts:
